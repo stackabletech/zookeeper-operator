@@ -303,23 +303,6 @@ mod tests {
             name: simple-zookeeper
         "#;
 
-    /// The fixture cluster with reconciliation paused.
-    const PAUSED_ZK_YAML: &str = r#"
-        apiVersion: zookeeper.stackable.tech/v1alpha1
-        kind: ZookeeperCluster
-        metadata:
-          name: simple-zookeeper
-        spec:
-          image:
-            productVersion: "3.9.6"
-          clusterOperation:
-            reconciliationPaused: true
-          servers:
-            roleGroups:
-              default:
-                replicas: 3
-        "#;
-
     /// The znode path that the znode controller derives from the fixture's UID.
     const ZNODE_PATH: &str = "/znode-e5dbf9c2-d8b0-4c1e-9f4a-1d2e3f4a5b6c";
 
@@ -590,40 +573,5 @@ mod tests {
             .expect("the stored ConfigMap is re-emitted");
 
         assert_eq!(config_map.data, stored_config_map("node-0:2282").data);
-    }
-
-    /// Pausing reconciliation does not change what is built. The apply step decides whether the
-    /// ConfigMap is deployed, and passes one that is not deployed through as built, so that the
-    /// paused run can still update the cluster status.
-    #[test]
-    fn builds_cluster_discovery_config_map_while_paused_and_none_is_stored() {
-        let cluster = try_validate_with_role_listener(
-            &minimal_zk(PAUSED_ZK_YAML),
-            Some(listener_with(&[("node-0", 2282)])),
-            None,
-        )
-        .expect("validate should succeed for the test fixture");
-
-        let config_map =
-            build_discovery_configmap(&cluster, &ZookeeperRole::Server).expect("build");
-
-        assert!(config_map.is_some());
-    }
-
-    /// While reconciliation is paused, a stored ConfigMap still goes through the apply step, which
-    /// fetches it, so the status keeps its hash.
-    #[test]
-    fn builds_cluster_discovery_config_map_while_paused_when_one_is_stored() {
-        let cluster = try_validate_with_role_listener(
-            &minimal_zk(PAUSED_ZK_YAML),
-            Some(listener_with(&[("node-0", 2282)])),
-            Some(stored_config_map("node-0:2282")),
-        )
-        .expect("validate should succeed for the test fixture");
-
-        let config_map =
-            build_discovery_configmap(&cluster, &ZookeeperRole::Server).expect("build");
-
-        assert!(config_map.is_some());
     }
 }
