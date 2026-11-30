@@ -68,8 +68,6 @@ pub fn discovery_config_map_name(cluster_name: &ClusterName) -> ConfigMapName {
 ///
 /// `None` is returned while no discovery ConfigMap (owned by this cluster) is stored, e.g. before
 /// the first successful build, or after it was deleted while the Listener had no usable address.
-/// It is also returned while reconciliation is paused and none is stored yet: the paused apply
-/// step only fetches resources, and fetching a ConfigMap that does not exist would fail every run.
 /// The Listener watch triggers a new run once addresses are published.
 pub fn build_discovery_configmap(
     validated_cluster: &ValidatedCluster,
@@ -81,12 +79,6 @@ pub fn build_discovery_configmap(
         &validated_cluster.discovery_addresses,
         &validated_cluster.existing_discovery_config_map,
     ) {
-        (Some(_), None) if validated_cluster.cluster_operation.reconciliation_paused => {
-            tracing::debug!(
-                "reconciliation is paused and no discovery ConfigMap is stored yet, skipping it"
-            );
-            Ok(None)
-        }
         (Some(addresses), _) => {
             let discovery_data = DiscoveryData::from_addresses(
                 addresses,
@@ -600,11 +592,11 @@ mod tests {
         assert_eq!(config_map.data, stored_config_map("node-0:2282").data);
     }
 
-    /// While reconciliation is paused, the apply step only fetches resources. A ConfigMap that was
-    /// never stored is therefore not built, even once addresses exist, or every paused run would
-    /// fail fetching it.
+    /// Pausing reconciliation does not change what is built. The apply step decides whether the
+    /// ConfigMap is deployed, and passes one that is not deployed through as built, so that the
+    /// paused run can still update the cluster status.
     #[test]
-    fn skips_cluster_discovery_config_map_while_paused_and_none_is_stored() {
+    fn builds_cluster_discovery_config_map_while_paused_and_none_is_stored() {
         let cluster = try_validate_with_role_listener(
             &minimal_zk(PAUSED_ZK_YAML),
             Some(listener_with(&[("node-0", 2282)])),
@@ -615,7 +607,7 @@ mod tests {
         let config_map =
             build_discovery_configmap(&cluster, &ZookeeperRole::Server).expect("build");
 
-        assert!(config_map.is_none());
+        assert!(config_map.is_some());
     }
 
     /// While reconciliation is paused, a stored ConfigMap still goes through the apply step, which
