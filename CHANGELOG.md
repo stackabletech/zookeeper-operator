@@ -9,9 +9,9 @@ All notable changes to this project will be documented in this file.
 - Fresh clusters created with `clusterOperation.reconciliationPaused` set to `true` no longer put
   the operator into an endless reconciliation loop. The discovery ConfigMap is now built
   regardless of whether reconciliation is paused; the apply step decides if it is deployed
-  ([#1115]).
+  ([#1116]).
 
-[#1115]: https://github.com/stackabletech/zookeeper-operator/pull/1115
+[#1116]: https://github.com/stackabletech/zookeeper-operator/pull/1116
 
 ## [26.11.0] - 2026-11-20
 
