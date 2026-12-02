@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- Bump `stackable-operator` to 0.123.0 ([#1116]).
+
 ### Fixed
 
 - Fresh clusters created with `clusterOperation.reconciliationPaused` set to `true` no longer put

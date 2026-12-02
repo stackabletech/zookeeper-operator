@@ -31,7 +31,7 @@ use stackable_operator::{
     memory::{BinaryMultiple, MemoryQuantity},
     product_logging::{
         self,
-        framework::{create_vector_shutdown_file_command, remove_vector_shutdown_file_command},
+        framework::{create_vector_shutdown_file_command, manage_vector_shutdown_file_command},
     },
     utils::COMMON_BASH_TRAP_FUNCTIONS,
     v2::{
@@ -300,7 +300,7 @@ pub fn build_server_rolegroup_statefulset(
             zoo_cfg = ConfigFileName::ZooCfg,
             file_log_directory = FILE_LOG_DIRECTORY.as_ref(),
             remove_vector_shutdown_file_command =
-                remove_vector_shutdown_file_command(STACKABLE_LOG_DIR),
+                manage_vector_shutdown_file_command(STACKABLE_LOG_DIR),
             create_vector_shutdown_file_command =
                 create_vector_shutdown_file_command(STACKABLE_LOG_DIR),
         }])
