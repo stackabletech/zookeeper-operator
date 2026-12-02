@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Add the `config.containerdebug` field to roles and role groups ([#1108]).
+
 ### Changed
 
 - Bump `stackable-operator` to 0.123.0 ([#1116]).
@@ -15,6 +19,7 @@ All notable changes to this project will be documented in this file.
   regardless of whether reconciliation is paused; the apply step decides if it is deployed
   ([#1116]).
 
+[#1108]: https://github.com/stackabletech/zookeeper-operator/pull/1108
 [#1116]: https://github.com/stackabletech/zookeeper-operator/pull/1116
 
 ## [26.11.0] - 2026-11-20
