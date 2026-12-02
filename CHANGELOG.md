@@ -11,8 +11,6 @@ All notable changes to this project will be documented in this file.
 ### Changed
 
 - Bump `stackable-operator` to 0.123.0 ([#1116]).
-- The ZooKeeper container now exits with ZooKeeper's exit status (`143` on Pod deletion) instead of
-  always `0` ([#1116]).
 
 ### Fixed
 
@@ -25,6 +23,10 @@ All notable changes to this project will be documented in this file.
   at a byte inside a multi-byte character, which put the operator into `CrashLoopBackOff` and
   stopped the reconciliation of every ZooKeeper cluster until the object was deleted. The object
   is now rejected with a reconciliation error ([#1116]).
+- The ZooKeeper container now reports the exit status of the ZooKeeper process. Previously the
+  status was discarded and the container always exited `0`, so a crashed ZooKeeper was reported to
+  Kubernetes as a clean exit. A container terminated by `SIGTERM` on Pod deletion now reports
+  `143`, which `kubectl` shows as `Reason: Error` ([#1116]).
 
 [#1108]: https://github.com/stackabletech/zookeeper-operator/pull/1108
 [#1116]: https://github.com/stackabletech/zookeeper-operator/pull/1116
