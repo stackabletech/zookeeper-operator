@@ -11,6 +11,8 @@ All notable changes to this project will be documented in this file.
 ### Changed
 
 - Bump `stackable-operator` to 0.123.0 ([#1116]).
+- The ZooKeeper container now exits with ZooKeeper's exit status (`143` on Pod deletion) instead of
+  always `0` ([#1116]).
 
 ### Fixed
 
