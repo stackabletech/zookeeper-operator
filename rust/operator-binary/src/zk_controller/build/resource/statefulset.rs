@@ -29,10 +29,7 @@ use stackable_operator::{
     },
     kvp::Labels,
     memory::{BinaryMultiple, MemoryQuantity},
-    product_logging::{
-        self,
-        framework::{create_vector_shutdown_file_command, remove_vector_shutdown_file_command},
-    },
+    product_logging::{self, framework::manage_vector_shutdown_file_command},
     utils::COMMON_BASH_TRAP_FUNCTIONS,
     v2::{
         builder::pod::{
@@ -289,13 +286,12 @@ pub fn build_server_rolegroup_statefulset(
         .command(container_command())
         .args(vec![formatdoc! {"
             {COMMON_BASH_TRAP_FUNCTIONS}
-            {remove_vector_shutdown_file_command}
+            {manage_vector_shutdown_file_command}
             prepare_signal_handlers
             mkdir --parents \"${file_log_directory}\" || true
             {containerdebug_command}
             bin/zkServer.sh start-foreground {STACKABLE_RW_CONFIG_DIR}/{zoo_cfg} &
             wait_for_termination $!
-            {create_vector_shutdown_file_command}
             ",
             zoo_cfg = ConfigFileName::ZooCfg,
             file_log_directory = FILE_LOG_DIRECTORY.as_ref(),
@@ -303,10 +299,8 @@ pub fn build_server_rolegroup_statefulset(
                 .containerdebug
                 .background_command(STACKABLE_LOG_DIR)
                 .unwrap_or_default(),
-            remove_vector_shutdown_file_command =
-                remove_vector_shutdown_file_command(STACKABLE_LOG_DIR),
-            create_vector_shutdown_file_command =
-                create_vector_shutdown_file_command(STACKABLE_LOG_DIR),
+            manage_vector_shutdown_file_command =
+                manage_vector_shutdown_file_command(STACKABLE_LOG_DIR),
         }])
         .add_env_vars(zookeeper_env_vars)
         // Only allow the global load balancing service to send traffic to pods that are members of the quorum

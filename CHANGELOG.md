@@ -8,7 +8,28 @@ All notable changes to this project will be documented in this file.
 
 - Add the `config.containerdebug` field to roles and role groups ([#1108]).
 
+### Changed
+
+- Bump `stackable-operator` to 0.123.0 ([#1116]).
+
+### Fixed
+
+- Fresh clusters created with `clusterOperation.reconciliationPaused` set to `true` no longer put
+  the operator into an endless reconciliation loop. While reconciliation is paused, the apply step
+  fetched the resources it would have applied, which failed on a cluster where nothing is deployed
+  yet ([#1116]).
+- A `ZookeeperCluster` with a non-ASCII `spec.image.productVersion` or custom image tag no longer
+  crashes the operator. Resolving the product image panicked when it truncated the version label
+  at a byte inside a multi-byte character, which put the operator into `CrashLoopBackOff` and
+  stopped the reconciliation of every ZooKeeper cluster until the object was deleted. The object
+  is now rejected with a reconciliation error ([#1116]).
+- The ZooKeeper container now reports the exit status of the ZooKeeper process. Previously the
+  status was discarded and the container always exited `0`, so a crashed ZooKeeper was reported to
+  Kubernetes as a clean exit. A container terminated by `SIGTERM` on Pod deletion now reports
+  `143`, which `kubectl` shows as `Reason: Error` ([#1116]).
+
 [#1108]: https://github.com/stackabletech/zookeeper-operator/pull/1108
+[#1116]: https://github.com/stackabletech/zookeeper-operator/pull/1116
 
 ## [26.11.0] - 2026-11-20
 

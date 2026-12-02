@@ -66,11 +66,10 @@ pub fn discovery_config_map_name(cluster_name: &ClusterName) -> ConfigMapName {
 /// not restarted. Only the keys of [`DiscoveryData`] are re-emitted; a stored ConfigMap that
 /// lacks one of them is not re-emitted.
 ///
-/// `None` is returned while no discovery ConfigMap (owned by this cluster) is stored, e.g. before
-/// the first successful build, or after it was deleted while the Listener had no usable address.
-/// It is also returned while reconciliation is paused and none is stored yet: the paused apply
-/// step only fetches resources, and fetching a ConfigMap that does not exist would fail every run.
-/// The Listener watch triggers a new run once addresses are published.
+/// While there is no usable address, `None` is returned if no discovery ConfigMap (owned by this
+/// cluster) is stored, e.g. before the first successful build, or after it was deleted while the
+/// Listener had no usable address. The Listener watch triggers a new run once addresses are
+/// published.
 pub fn build_discovery_configmap(
     validated_cluster: &ValidatedCluster,
     zk_role: &ZookeeperRole,
@@ -81,12 +80,6 @@ pub fn build_discovery_configmap(
         &validated_cluster.discovery_addresses,
         &validated_cluster.existing_discovery_config_map,
     ) {
-        (Some(_), None) if validated_cluster.cluster_operation.reconciliation_paused => {
-            tracing::debug!(
-                "reconciliation is paused and no discovery ConfigMap is stored yet, skipping it"
-            );
-            Ok(None)
-        }
         (Some(addresses), _) => {
             let discovery_data = DiscoveryData::from_addresses(
                 addresses,
@@ -123,7 +116,7 @@ pub fn build_discovery_configmap(
                 Ok(None)
             }
         },
-        (None, _) => {
+        (None, None) => {
             tracing::debug!(
                 "the role Listener has no usable address and no discovery ConfigMap of this cluster \
                 is stored, skipping it"
@@ -309,23 +302,6 @@ mod tests {
         spec:
           clusterRef:
             name: simple-zookeeper
-        "#;
-
-    /// The fixture cluster with reconciliation paused.
-    const PAUSED_ZK_YAML: &str = r#"
-        apiVersion: zookeeper.stackable.tech/v1alpha1
-        kind: ZookeeperCluster
-        metadata:
-          name: simple-zookeeper
-        spec:
-          image:
-            productVersion: "3.9.6"
-          clusterOperation:
-            reconciliationPaused: true
-          servers:
-            roleGroups:
-              default:
-                replicas: 3
         "#;
 
     /// The znode path that the znode controller derives from the fixture's UID.
@@ -598,40 +574,5 @@ mod tests {
             .expect("the stored ConfigMap is re-emitted");
 
         assert_eq!(config_map.data, stored_config_map("node-0:2282").data);
-    }
-
-    /// While reconciliation is paused, the apply step only fetches resources. A ConfigMap that was
-    /// never stored is therefore not built, even once addresses exist, or every paused run would
-    /// fail fetching it.
-    #[test]
-    fn skips_cluster_discovery_config_map_while_paused_and_none_is_stored() {
-        let cluster = try_validate_with_role_listener(
-            &minimal_zk(PAUSED_ZK_YAML),
-            Some(listener_with(&[("node-0", 2282)])),
-            None,
-        )
-        .expect("validate should succeed for the test fixture");
-
-        let config_map =
-            build_discovery_configmap(&cluster, &ZookeeperRole::Server).expect("build");
-
-        assert!(config_map.is_none());
-    }
-
-    /// While reconciliation is paused, a stored ConfigMap still goes through the apply step, which
-    /// fetches it, so the status keeps its hash.
-    #[test]
-    fn builds_cluster_discovery_config_map_while_paused_when_one_is_stored() {
-        let cluster = try_validate_with_role_listener(
-            &minimal_zk(PAUSED_ZK_YAML),
-            Some(listener_with(&[("node-0", 2282)])),
-            Some(stored_config_map("node-0:2282")),
-        )
-        .expect("validate should succeed for the test fixture");
-
-        let config_map =
-            build_discovery_configmap(&cluster, &ZookeeperRole::Server).expect("build");
-
-        assert!(config_map.is_some());
     }
 }
