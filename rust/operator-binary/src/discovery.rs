@@ -66,9 +66,10 @@ pub fn discovery_config_map_name(cluster_name: &ClusterName) -> ConfigMapName {
 /// not restarted. Only the keys of [`DiscoveryData`] are re-emitted; a stored ConfigMap that
 /// lacks one of them is not re-emitted.
 ///
-/// `None` is returned while no discovery ConfigMap (owned by this cluster) is stored, e.g. before
-/// the first successful build, or after it was deleted while the Listener had no usable address.
-/// The Listener watch triggers a new run once addresses are published.
+/// While there is no usable address, `None` is returned if no discovery ConfigMap (owned by this
+/// cluster) is stored, e.g. before the first successful build, or after it was deleted while the
+/// Listener had no usable address. The Listener watch triggers a new run once addresses are
+/// published.
 pub fn build_discovery_configmap(
     validated_cluster: &ValidatedCluster,
     zk_role: &ZookeeperRole,
@@ -115,7 +116,7 @@ pub fn build_discovery_configmap(
                 Ok(None)
             }
         },
-        (None, _) => {
+        (None, None) => {
             tracing::debug!(
                 "the role Listener has no usable address and no discovery ConfigMap of this cluster \
                 is stored, skipping it"
