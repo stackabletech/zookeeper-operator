@@ -1,0 +1,26 @@
+---
+# other-znode owns the data that must survive. overriding-znode later points its status.znodePath
+# at it. plain-znode is the positive control without an override.
+apiVersion: zookeeper.stackable.tech/v1alpha1
+kind: ZookeeperZnode
+metadata:
+  name: other-znode
+spec:
+  clusterRef:
+    name: test-zk
+---
+apiVersion: zookeeper.stackable.tech/v1alpha1
+kind: ZookeeperZnode
+metadata:
+  name: overriding-znode
+spec:
+  clusterRef:
+    name: test-zk
+---
+apiVersion: zookeeper.stackable.tech/v1alpha1
+kind: ZookeeperZnode
+metadata:
+  name: plain-znode
+spec:
+  clusterRef:
+    name: test-zk

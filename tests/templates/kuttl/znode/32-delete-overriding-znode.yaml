@@ -1,0 +1,46 @@
+---
+# Deleting a ZookeeperZnode whose status.znodePath was overridden must keep the overridden ZNode
+# (here: the ZNode of other-znode, with its data) and delete only the ZNode derived from its own
+# uid.
+apiVersion: kuttl.dev/v1beta1
+kind: TestStep
+commands:
+  - script: |
+      set -euo pipefail
+      OTHER_PATH=$(kubectl get zookeeperznode other-znode -n "$NAMESPACE" -o jsonpath='{.status.znodePath}')
+      OWN_PATH=/znode-$(kubectl get zookeeperznode overriding-znode -n "$NAMESPACE" -o jsonpath='{.metadata.uid}')
+      echo "overridden path: $OTHER_PATH, own path: $OWN_PATH"
+      [ "$(bash znode_state.sh "$NAMESPACE" "$OWN_PATH")" = exists ]
+
+      kubectl patch zookeeperznode overriding-znode -n "$NAMESPACE" --subresource=status --type=merge \
+        -p "{\"status\":{\"znodePath\":\"$OTHER_PATH\"}}"
+
+      # Wait until the operator has reconciled the override.
+      CHROOT=
+      for _ in $(seq 60); do
+        CHROOT=$(kubectl get configmap overriding-znode -n "$NAMESPACE" -o jsonpath='{.data.ZOOKEEPER_CHROOT}')
+        [ "$CHROOT" = "$OTHER_PATH" ] && break
+        sleep 2
+      done
+      if [ "$CHROOT" != "$OTHER_PATH" ]; then
+        echo "[ERROR] The discovery ConfigMap never advertised the overridden path $OTHER_PATH"
+        exit 1
+      fi
+
+      kubectl delete zookeeperznode overriding-znode -n "$NAMESPACE" --wait --timeout=120s
+
+      FAILED=0
+      if [ "$(bash znode_state.sh "$NAMESPACE" "$OTHER_PATH/data/child")" != exists ]; then
+        echo "[ERROR] The overridden ZNode $OTHER_PATH was deleted together with its data"
+        FAILED=1
+      fi
+      if [ "$(bash znode_state.sh "$NAMESPACE" "$OWN_PATH")" != missing ]; then
+        echo "[ERROR] The derived ZNode $OWN_PATH was left behind"
+        FAILED=1
+      fi
+      if [ -z "$(kubectl get events -n "$NAMESPACE" --field-selector reason=ZnodeKept -o name)" ]; then
+        echo "[ERROR] No ZnodeKept event was emitted"
+        FAILED=1
+      fi
+      exit "$FAILED"
+    timeout: 300

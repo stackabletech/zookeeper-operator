@@ -1,0 +1,17 @@
+---
+# Positive control: deleting a ZookeeperZnode without an override deletes its own ZNode.
+apiVersion: kuttl.dev/v1beta1
+kind: TestStep
+commands:
+  - script: |
+      set -euo pipefail
+      PLAIN_PATH=$(kubectl get zookeeperznode plain-znode -n "$NAMESPACE" -o jsonpath='{.status.znodePath}')
+      [ "$(bash znode_state.sh "$NAMESPACE" "$PLAIN_PATH")" = exists ]
+
+      kubectl delete zookeeperznode plain-znode -n "$NAMESPACE" --wait --timeout=120s
+
+      if [ "$(bash znode_state.sh "$NAMESPACE" "$PLAIN_PATH")" != missing ]; then
+        echo "[ERROR] The ZNode $PLAIN_PATH was not deleted"
+        exit 1
+      fi
+    timeout: 300
