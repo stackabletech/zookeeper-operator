@@ -1,0 +1,55 @@
+# Migrated from zookeeper-operator tests/templates/kuttl/logging.
+#
+# Checks that ZooKeeper log output reaches a Vector aggregator in the expected shape, for both
+# automatic and custom log configuration. The aggregator's Vector config filters for specific
+# events and the python check asserts the counters moved.
+dimensions:
+  - zookeeper_version
+
+tasks:
+
+  - id: install-vector-aggregator
+    timeout: 10m
+    steps:
+      - helm:
+          release: zookeeper-vector-aggregator
+          chart: vector
+          repo: https://helm.vector.dev
+          version: "0.58.0"
+          # Rendered like a manifest, so the external-aggregator conditional lives in the values
+          # file where it reads as YAML, rather than as four --set flags spliced into a shell
+          # continuation. jig pipes it to helm on stdin; nothing is written to disk.
+          values: vector-aggregator-values.yaml
+      # `helm:` never waits: the assertion below is what waits, so there is one deadline and one
+      # error message rather than two that can disagree.
+      - manifests: vector-aggregator-assert.yaml
+
+  - id: prepared-logs
+    steps:
+      - manifests: log-config.yaml
+
+  - id: install-zookeeper
+    needs: [install-vector-aggregator, prepared-logs]
+    timeout: 10m
+    steps:
+      - manifests: zookeeper.yaml
+
+  - id: check-vector-config
+    needs: [install-zookeeper]
+    timeout: 1m
+    steps:
+      - manifests: vector-config-assert.yaml
+
+  - id: test-helper
+    needs: [install-zookeeper]
+    timeout: 5m
+    steps:
+      - manifests: test-helper.yaml
+
+  - id: check-log-aggregation
+    needs: [test-helper]
+    timeout: 5m
+    steps:
+      - check:
+          program: test_log_aggregation.py
+          pod: zk-test-helper-0

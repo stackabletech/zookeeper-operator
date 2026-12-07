@@ -1,0 +1,202 @@
+# Migrated from zookeeper-operator tests/templates/kuttl/cluster-operation.
+#
+# **Needs a zookeeper-operator newer than 26.7.0.** That release does not watch
+# PodDisruptionBudgets, RoleBindings, ServiceAccounts or Listeners (zookeeper-operator#1079), so
+# `delete-owned-resources` fails on the first of them, which is a true statement about it.
+#
+# Walks the cluster through running -> stopped -> paused -> running and checks both the CR
+# conditions and what actually happened to the StatefulSet. Then deletes everything the operator
+# owns and checks that the operator puts it back, and re-creates the role Listener and checks that
+# the discovery ConfigMap is left alone meanwhile.
+#
+# kuttl re-declared the whole ZookeeperCluster for each transition (four near-identical 35-line
+# manifests differing only in clusterOperation). Here the cluster is declared once and each
+# transition is a `patch:` step, so what changes between states is the only thing written down.
+dimensions:
+  # Newest version only, matching which cases upstream puts on `zookeeper-latest`: this
+  # exercises operator behaviour, which does not vary by ZooKeeper patch version.
+  - zookeeper_version: last
+
+tasks:
+
+  - id: install-zookeeper
+    timeout: 10m
+    steps:
+      - manifests: zookeeper.yaml
+      - manifests: running-assert.yaml
+
+  # Written while the cluster is up, read back after it has been stopped, paused and restarted. The
+  # PVC assertion says a volume is Bound; only a round-trip across a restart says ZooKeeper is
+  # actually writing to it.
+  - id: write-znode
+    needs: [install-zookeeper]
+    timeout: 5m
+    vars:
+      server: {apiVersion: v1, kind: ConfigMap, name: test-zk, field: data.ZOOKEEPER_HOSTS}
+    steps:
+      - run:
+          program: test_durability.sh
+          pod: test-zk-server-default-0
+          container: zookeeper
+          args: [write, "{{ vars.server }}"]
+
+  # After write-znode, not just after install-zookeeper: stopping the cluster before the probe is
+  # written would make the check below pass on an empty cluster.
+  - id: stop-zookeeper
+    needs: [write-znode]
+    timeout: 5m
+    steps:
+      - patch:
+          apiVersion: zookeeper.stackable.tech/v1alpha1
+          kind: ZookeeperCluster
+          metadata:
+            name: test-zk
+          spec:
+            clusterOperation:
+              stopped: true
+              reconciliationPaused: false
+      - manifests: stopped-assert.yaml
+
+  - id: pause-zookeeper
+    needs: [stop-zookeeper]
+    timeout: 5m
+    steps:
+      - patch:
+          apiVersion: zookeeper.stackable.tech/v1alpha1
+          kind: ZookeeperCluster
+          metadata:
+            name: test-zk
+          spec:
+            clusterOperation:
+              stopped: false
+              reconciliationPaused: true
+      # Reconciliation is paused, so the StatefulSet must stay at zero despite stopped: false.
+      #
+      # `remains:` is what makes that a claim rather than a restatement: zero replicas is already
+      # true from the stop above, so without a window this matches on the first poll and passes
+      # before the operator could have acted on `stopped: false`. It could not fail. Upstream
+      # zookeeper-operator still cannot.
+      - manifests: paused-assert.yaml
+        remains: 30s
+
+  - id: restart-zookeeper
+    needs: [pause-zookeeper]
+    timeout: 10m
+    steps:
+      - patch:
+          apiVersion: zookeeper.stackable.tech/v1alpha1
+          kind: ZookeeperCluster
+          metadata:
+            name: test-zk
+          spec:
+            clusterOperation:
+              stopped: false
+              reconciliationPaused: false
+      - manifests: running-assert.yaml
+
+  - id: verify-znode
+    needs: [restart-zookeeper]
+    timeout: 5m
+    # Read again rather than carried over from write-znode: the pod was destroyed and recreated in
+    # between, and a value cached across that would be a claim about a cluster that no longer
+    # exists. jig copies the program in again for the same reason, without being told to.
+    vars:
+      server: {apiVersion: v1, kind: ConfigMap, name: test-zk, field: data.ZOOKEEPER_HOSTS}
+    steps:
+      # `run:`, not `check:`. restart-zookeeper already asserted readyReplicas: 1, so the readiness
+      # probe has passed and the server is accepting connections: there is nothing left to converge
+      # on. The data either survived or it did not, and a `check:` would retry that verdict until
+      # the task deadline before reporting it.
+      - run:
+          program: test_durability.sh
+          pod: test-zk-server-default-0
+          container: zookeeper
+          args: [verify, "{{ vars.server }}"]
+
+  # After verify-znode, because deleting the StatefulSet restarts the pod that check reads from.
+  #
+  # Deletes, a kind at a time, every object of the kinds named below that carries the operator's
+  # labels for test-zk and has the ZookeeperCluster as controller owner, and each has to come back within 30s
+  # with a new UID and that owner. Recreation needs a reconcile set off
+  # by the deletion itself, so this fails for any kind the operator applies but does not watch. The
+  # owner reference leaves out what another controller derives from the operator's objects, such as
+  # the Service listener-operator creates for the Listener, which carries the same labels.
+  #
+  # A reconcile re-applies every object, so one still running, or still due, when an object is
+  # deleted recreates it whether or not the operator watches its kind. Each deletion therefore starts
+  # from a quiet operator: the StatefulSet rolled out, and still rolled out after longer than one
+  # reconcile.
+  #
+  # The kinds whose recreation sets off further reconciles go last, so every other kind is judged
+  # before any of that starts: a recreated ConfigMap makes the restarter roll the StatefulSet, a
+  # recreated StatefulSet brings new pods, and each StatefulSet status change is a reconcile. The
+  # wait covers that between deletions, but the restarter reacts with a delay it can miss. Listeners
+  # come last of all, because listener-operator writes a recreated Listener's status and the
+  # operator reconciles on that.
+  #
+  # `owned-assert.yaml` names every object the sweep has to reach, so one that drops its labels or
+  # its owner fails before the sweep rather than leaving it unnoticed. A kind the operator starts
+  # applying is not deleted until it is added here.
+  - id: delete-owned-resources
+    needs: [verify-znode]
+    timeout: 10m
+    steps:
+      - manifests: owned-assert.yaml
+      - &settle
+        manifests: rolled-out-assert.yaml
+        remains: 5s
+      - delete:
+          apiVersion: policy/v1
+          kind: PodDisruptionBudget
+          metadata: &owned
+            labels:
+              app.kubernetes.io/instance: test-zk
+              app.kubernetes.io/managed-by: zookeeper.stackable.tech_zookeepercluster
+            ownerReferences:
+              - apiVersion: zookeeper.stackable.tech/v1alpha1
+                kind: ZookeeperCluster
+                name: test-zk
+                controller: true
+        recreated: 30s
+      - *settle
+      - delete: {apiVersion: rbac.authorization.k8s.io/v1, kind: RoleBinding, metadata: *owned}
+        recreated: 30s
+      - *settle
+      - delete: {apiVersion: v1, kind: ServiceAccount, metadata: *owned}
+        recreated: 30s
+      - *settle
+      - delete: {apiVersion: v1, kind: Service, metadata: *owned}
+        recreated: 30s
+      - *settle
+      - delete: {apiVersion: v1, kind: ConfigMap, metadata: *owned}
+        recreated: 30s
+      - *settle
+      - delete: {apiVersion: apps/v1, kind: StatefulSet, metadata: *owned}
+        recreated: 30s
+      - *settle
+      - delete: {apiVersion: listeners.stackable.tech/v1alpha1, kind: Listener, metadata: *owned}
+        recreated: 30s
+      - manifests: running-assert.yaml
+
+  # While the re-created role Listener has no address, the operator has to re-emit the discovery
+  # ConfigMap it already stored. Blanking it until the address is back would break every client that
+  # reads it in that window, and deleting it as an orphan would break them for longer.
+  #
+  # `vars:` read the ConfigMap before the first step, so the task starts from the state the previous
+  # task left. The hold replaces upstream's `sleep 10` after the address appears: the reconcile set
+  # off by the Listener's status update has to leave the ConfigMap alone for the whole window.
+  #
+  # Never shown to fail: on 26.7.0, without zookeeper-operator#1105, the ConfigMap stayed intact too.
+  - id: recreate-role-listener
+    needs: [delete-owned-resources]
+    timeout: 5m
+    vars:
+      uid: {apiVersion: v1, kind: ConfigMap, name: test-zk, field: metadata.uid}
+      resource_version: {apiVersion: v1, kind: ConfigMap, name: test-zk, field: metadata.resourceVersion}
+      connection_string: {apiVersion: v1, kind: ConfigMap, name: test-zk, field: data.ZOOKEEPER}
+    steps:
+      - delete: {apiVersion: listeners.stackable.tech/v1alpha1, kind: Listener, metadata: {name: test-zk-server}}
+        recreated: 30s
+      - manifests: listener-address-assert.yaml
+      - manifests: discovery-unchanged-assert.yaml
+        remains: 15s

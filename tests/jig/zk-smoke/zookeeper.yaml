@@ -1,0 +1,694 @@
+{#
+  AuthenticationClass and SecretClass have no namespace, so their names are suffixed with the
+  namespace to keep them unique per combination. Upstream uses fixed names, which under any
+  parallelism has two combinations sharing one object: whichever finishes first deletes it out from
+  under the other. jig hid that until `Reactor::delete` learned about resource scope, because nothing
+  was deleting them at all.
+
+  The CA secrets below are deliberately *not* suffixed. They live in `default`, are created by
+  secret-operator rather than applied by jig, and are never torn down by either, so per-combination
+  names would leak one CA per run forever instead of reusing one. Sharing a CA between combinations
+  is also just fine: autoGenerate is idempotent and they only need to trust it.
+#}
+{% if dimensions.use_client_auth_tls %}
+---
+apiVersion: authentication.stackable.tech/v1alpha1
+kind: AuthenticationClass
+metadata:
+  name: zk-client-auth-tls-{{ namespace }}
+spec:
+  provider:
+    tls:
+      clientCertSecretClass: zk-client-auth-secret-{{ namespace }}
+---
+apiVersion: secrets.stackable.tech/v1alpha1
+kind: SecretClass
+metadata:
+  name: zk-client-auth-secret-{{ namespace }}
+spec:
+  backend:
+    autoTls:
+      ca:
+        secret:
+          name: secret-provisioner-tls-zk-client-auth-ca
+          namespace: "{{ namespace }}"
+        autoGenerate: true
+{% endif %}
+{% if dimensions.use_server_tls %}
+---
+apiVersion: secrets.stackable.tech/v1alpha1
+kind: SecretClass
+metadata:
+  name: zk-client-secret-{{ namespace }}
+spec:
+  backend:
+    autoTls:
+      ca:
+        secret:
+          name: secret-provisioner-tls-zk-client-ca
+          namespace: "{{ namespace }}"
+        autoGenerate: true
+{% endif %}
+---
+apiVersion: zookeeper.stackable.tech/v1alpha1
+kind: ZookeeperCluster
+metadata:
+  name: test-zk
+spec:
+  image:
+{%- if dimensions.zookeeper_version.custom_image %}
+    custom: "{{ dimensions.zookeeper_version.custom_image }}"
+{%- endif %}
+    productVersion: "{{ dimensions.zookeeper_version.version }}"
+    pullPolicy: IfNotPresent
+  clusterConfig:
+    tls:
+{% if dimensions.use_server_tls %}
+      serverSecretClass: zk-client-secret-{{ namespace }}
+{% else %}
+      serverSecretClass: null
+{% endif %}
+{% if dimensions.use_client_auth_tls %}
+    authentication:
+      - authenticationClass: zk-client-auth-tls-{{ namespace }}
+{% endif %}
+  servers:
+    config:
+      logging:
+        enableVectorAgent: false
+      resources:
+        storage:
+          data:
+            capacity: '1Gi'
+        cpu:
+          max: '500m'
+          min: '250m'
+        memory:
+          limit: '512Mi'
+    envOverrides:
+      COMMON_VAR: role-value
+      ROLE_VAR: role-value
+    configOverrides:
+      zoo.cfg:
+        prop.common: role
+        prop.role: role
+    roleGroups:
+      primary:
+        replicas: 2
+        config:
+          myidOffset: 10
+        envOverrides:
+          COMMON_VAR: group-value
+          GROUP_VAR: group-value
+        configOverrides:
+          zoo.cfg:
+            prop.common: group
+            prop.group: group
+      secondary:
+        replicas: 1
+        config:
+          myidOffset: 20
+          resources:
+            storage:
+              data:
+                capacity: '2Gi'
+        podOverrides:
+          spec:
+            containers:
+              - name: zookeeper
+                resources:
+                  requests:
+                    cpu: 300m
+                  limits:
+                    cpu: 600m
+---
+apiVersion: zookeeper.stackable.tech/v1alpha1
+kind: ZookeeperZnode
+metadata:
+  name: test-znode
+spec:
+  clusterRef:
+    name: test-zk
+#
+# Shape assertions for every operator-managed resource, ported from upstream
+# smoke/13-assert.yaml.j2. Fields that are random per install are deliberately not asserted:
+# uids, resourceVersion, clusterIP on the listener Service, and its
+# `listener.stackable.tech/mnt.<UID>` selector key.
+#
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-zk-server-primary
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/component: server
+    app.kubernetes.io/instance: test-zk
+    app.kubernetes.io/managed-by: zookeeper.stackable.tech_zookeepercluster
+    app.kubernetes.io/name: zookeeper
+    app.kubernetes.io/role-group: primary
+    restarter.stackable.tech/enabled: "true"
+    stackable.tech/vendor: Stackable
+  ownerReferences:
+    - apiVersion: zookeeper.stackable.tech/v1alpha1
+      controller: true
+      kind: ZookeeperCluster
+      name: test-zk
+spec:
+  podManagementPolicy: Parallel
+  replicas: 2
+  serviceName: test-zk-server-primary-headless
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: server
+        app.kubernetes.io/instance: test-zk
+        app.kubernetes.io/managed-by: zookeeper.stackable.tech_zookeepercluster
+        app.kubernetes.io/name: zookeeper
+        app.kubernetes.io/role-group: primary
+        stackable.tech/vendor: Stackable
+    spec:
+      serviceAccount: test-zk-serviceaccount
+      serviceAccountName: test-zk-serviceaccount
+      terminationGracePeriodSeconds: 120
+      containers:
+        - name: zookeeper
+          resources:
+            limits:
+              cpu: 500m
+              memory: 512Mi
+            requests:
+              cpu: 250m
+              memory: 512Mi
+          # envOverrides, merged. The role sets COMMON_VAR and ROLE_VAR; this group overrides
+          # COMMON_VAR and adds GROUP_VAR, so group-value winning here is the merge working.
+          # Compare the secondary rolegroup below, which keeps role-value: that pair is the actual
+          # claim, and the shell this replaced only ever checked one side of it.
+          #
+          # Matched by `name` rather than position: the operator emits MYID_OFFSET and four more
+          # into the same array, so nothing here sits at a fixed index.
+          env:
+            - name: COMMON_VAR
+              value: group-value
+            - name: GROUP_VAR
+              value: group-value
+            - name: ROLE_VAR
+              value: role-value
+            - name: MYID_OFFSET
+              value: "10"
+status:
+  readyReplicas: 2
+  replicas: 2
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-zk-server-secondary
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/component: server
+    app.kubernetes.io/instance: test-zk
+    app.kubernetes.io/managed-by: zookeeper.stackable.tech_zookeepercluster
+    app.kubernetes.io/name: zookeeper
+    app.kubernetes.io/role-group: secondary
+    restarter.stackable.tech/enabled: "true"
+    stackable.tech/vendor: Stackable
+  ownerReferences:
+    - apiVersion: zookeeper.stackable.tech/v1alpha1
+      controller: true
+      kind: ZookeeperCluster
+      name: test-zk
+spec:
+  podManagementPolicy: Parallel
+  replicas: 1
+  serviceName: test-zk-server-secondary-headless
+  template:
+    spec:
+      serviceAccount: test-zk-serviceaccount
+      serviceAccountName: test-zk-serviceaccount
+      terminationGracePeriodSeconds: 120
+      containers:
+        - name: zookeeper
+          resources:
+            limits:
+              cpu: 600m # From podOverrides
+              memory: 512Mi
+            requests:
+              cpu: 300m # From podOverrides
+              memory: 512Mi
+          # This rolegroup declares no envOverrides, so COMMON_VAR must still be the *role's*
+          # value. That is the half that proves the primary group's override did not leak across
+          # rolegroups, and nothing tested it before.
+          env:
+            - name: COMMON_VAR
+              value: role-value
+            - name: ROLE_VAR
+              value: role-value
+            - name: MYID_OFFSET
+              value: "20"
+status:
+  readyReplicas: 1
+  replicas: 1
+---
+# Cluster-internal listener Service. `selector` is intentionally not asserted: it carries a
+# per-install `listener.stackable.tech/mnt.<UID>` key.
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-zk-server
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/component: server
+    app.kubernetes.io/instance: test-zk-server
+    app.kubernetes.io/managed-by: listeners.stackable.tech_listener
+    app.kubernetes.io/name: listener
+    stackable.tech/vendor: Stackable
+  ownerReferences:
+    - apiVersion: listeners.stackable.tech/v1alpha1
+      controller: true
+      kind: Listener
+      name: test-zk-server
+spec:
+  type: ClusterIP
+  ports:
+    - name: zk
+      port: {% if dimensions.use_server_tls or dimensions.use_client_auth_tls %}2282{% else %}2181{% endif %}
+      protocol: TCP
+      targetPort: {% if dimensions.use_server_tls or dimensions.use_client_auth_tls %}2282{% else %}2181{% endif %}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-zk-server-primary-headless
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/component: server
+    app.kubernetes.io/instance: test-zk
+    app.kubernetes.io/managed-by: zookeeper.stackable.tech_zookeepercluster
+    app.kubernetes.io/name: zookeeper
+    app.kubernetes.io/role-group: primary
+    stackable.tech/vendor: Stackable
+  ownerReferences:
+    - apiVersion: zookeeper.stackable.tech/v1alpha1
+      controller: true
+      kind: ZookeeperCluster
+      name: test-zk
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app.kubernetes.io/component: server
+    app.kubernetes.io/instance: test-zk
+    app.kubernetes.io/name: zookeeper
+    app.kubernetes.io/role-group: primary
+  ports:
+    - name: zk-leader
+      port: 2888
+      protocol: TCP
+      targetPort: 2888
+    - name: zk-election
+      port: 3888
+      protocol: TCP
+      targetPort: 3888
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-zk-server-primary-metrics
+  annotations:
+    prometheus.io/path: /metrics
+    prometheus.io/port: "7000"
+    prometheus.io/scheme: http
+    prometheus.io/scrape: "true"
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/component: server
+    app.kubernetes.io/instance: test-zk
+    app.kubernetes.io/managed-by: zookeeper.stackable.tech_zookeepercluster
+    app.kubernetes.io/name: zookeeper
+    app.kubernetes.io/role-group: primary
+    prometheus.io/scrape: "true"
+    stackable.tech/vendor: Stackable
+  ownerReferences:
+    - apiVersion: zookeeper.stackable.tech/v1alpha1
+      controller: true
+      kind: ZookeeperCluster
+      name: test-zk
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app.kubernetes.io/component: server
+    app.kubernetes.io/instance: test-zk
+    app.kubernetes.io/name: zookeeper
+    app.kubernetes.io/role-group: primary
+  ports:
+    - name: jmx-metrics
+      port: 9505
+      protocol: TCP
+      targetPort: 9505
+    - name: metrics
+      port: 7000
+      protocol: TCP
+      targetPort: 7000
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-zk-server-secondary-headless
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/component: server
+    app.kubernetes.io/instance: test-zk
+    app.kubernetes.io/managed-by: zookeeper.stackable.tech_zookeepercluster
+    app.kubernetes.io/name: zookeeper
+    app.kubernetes.io/role-group: secondary
+    stackable.tech/vendor: Stackable
+  ownerReferences:
+    - apiVersion: zookeeper.stackable.tech/v1alpha1
+      controller: true
+      kind: ZookeeperCluster
+      name: test-zk
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app.kubernetes.io/component: server
+    app.kubernetes.io/instance: test-zk
+    app.kubernetes.io/name: zookeeper
+    app.kubernetes.io/role-group: secondary
+  ports:
+    - name: zk-leader
+      port: 2888
+      protocol: TCP
+      targetPort: 2888
+    - name: zk-election
+      port: 3888
+      protocol: TCP
+      targetPort: 3888
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-zk-server-secondary-metrics
+  annotations:
+    prometheus.io/path: /metrics
+    prometheus.io/port: "7000"
+    prometheus.io/scheme: http
+    prometheus.io/scrape: "true"
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/component: server
+    app.kubernetes.io/instance: test-zk
+    app.kubernetes.io/managed-by: zookeeper.stackable.tech_zookeepercluster
+    app.kubernetes.io/name: zookeeper
+    app.kubernetes.io/role-group: secondary
+    prometheus.io/scrape: "true"
+    stackable.tech/vendor: Stackable
+  ownerReferences:
+    - apiVersion: zookeeper.stackable.tech/v1alpha1
+      controller: true
+      kind: ZookeeperCluster
+      name: test-zk
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app.kubernetes.io/component: server
+    app.kubernetes.io/instance: test-zk
+    app.kubernetes.io/name: zookeeper
+    app.kubernetes.io/role-group: secondary
+  ports:
+    - name: jmx-metrics
+      port: 9505
+      protocol: TCP
+      targetPort: 9505
+    - name: metrics
+      port: 7000
+      protocol: TCP
+      targetPort: 7000
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: test-zk-server
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/component: server
+    app.kubernetes.io/instance: test-zk
+    app.kubernetes.io/managed-by: zookeeper.stackable.tech_zookeepercluster
+    app.kubernetes.io/name: zookeeper
+  ownerReferences:
+    - apiVersion: zookeeper.stackable.tech/v1alpha1
+      controller: true
+      kind: ZookeeperCluster
+      name: test-zk
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: server
+      app.kubernetes.io/instance: test-zk
+      app.kubernetes.io/name: zookeeper
+status:
+  currentHealthy: 3
+  disruptionsAllowed: 1
+  expectedPods: 3
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: test-zk-serviceaccount
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/instance: test-zk
+    app.kubernetes.io/managed-by: zookeeper.stackable.tech_zookeepercluster
+    app.kubernetes.io/name: zookeeper
+  ownerReferences:
+    - apiVersion: zookeeper.stackable.tech/v1alpha1
+      controller: true
+      kind: ZookeeperCluster
+      name: test-zk
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: test-zk-rolebinding
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/instance: test-zk
+    app.kubernetes.io/managed-by: zookeeper.stackable.tech_zookeepercluster
+    app.kubernetes.io/name: zookeeper
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: zookeeper-clusterrole
+subjects:
+  - kind: ServiceAccount
+    name: test-zk-serviceaccount
+---
+# The discovery ConfigMap, ported from the first script in upstream smoke/14-assert.yaml.j2.
+# `$jig/exact: true` is the whole point: a subset match would not notice the operator adding or
+# renaming a key, which is exactly what that assertion exists to catch. Upstream needs ~20 lines of
+# heredoc, `yq -o=json` and `diff -u` to say this.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-zk
+  labels:
+    jig.stackable.tech/assertion: match
+data:
+  $jig/exact: true
+  ZOOKEEPER: "test-zk-server.{{ namespace }}.svc.cluster.local:{% if dimensions.use_server_tls or dimensions.use_client_auth_tls %}2282{% else %}2181{% endif %}"
+  ZOOKEEPER_CHROOT: /
+  ZOOKEEPER_CLIENT_PORT: "{% if dimensions.use_server_tls or dimensions.use_client_auth_tls %}2282{% else %}2181{% endif %}"
+  ZOOKEEPER_HOSTS: "test-zk-server.{{ namespace }}.svc.cluster.local:{% if dimensions.use_server_tls or dimensions.use_client_auth_tls %}2282{% else %}2181{% endif %}"
+---
+# The znode's discovery ConfigMap, ported from the second script in upstream
+# smoke/14-assert.yaml.j2. This is the one that needed `$jig/regex`: the operator builds the chroot
+# from the ZookeeperZnode's `metadata.uid`, so two of these values are only knowable at run time.
+# Upstream reads the uid with `kubectl get zookeeperznode test-znode -o jsonpath='{.metadata.uid}'`
+# and seds it into a heredoc. Asserting the *shape* is the better test: the uid is random per
+# install, and the only interesting claim is that the operator built the path out of it.
+#
+# `$jig/regex` matches the whole value, so these patterns need no anchors
+# that is deliberately not the usual regex convention.
+{% set znode_uid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}" %}
+{% if dimensions.use_server_tls or dimensions.use_client_auth_tls %}{% set client_port = 2282 %}{% else %}{% set client_port = 2181 %}{% endif %}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-znode
+  labels:
+    jig.stackable.tech/assertion: match
+data:
+  $jig/exact: true
+  ZOOKEEPER: {$jig/regex: 'test-zk-server\.{{ namespace }}\.svc\.cluster\.local:{{ client_port }}/znode-{{ znode_uid }}'}
+  ZOOKEEPER_CHROOT: {$jig/regex: '/znode-{{ znode_uid }}'}
+  ZOOKEEPER_CLIENT_PORT: "{{ client_port }}"
+  ZOOKEEPER_HOSTS: "test-zk-server.{{ namespace }}.svc.cluster.local:{{ client_port }}"
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: data-test-zk-server-primary-0
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  resources:
+    requests:
+      storage: 1Gi
+status:
+  phase: Bound
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: data-test-zk-server-primary-1
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  resources:
+    requests:
+      storage: 1Gi
+status:
+  phase: Bound
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: data-test-zk-server-secondary-0
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  resources:
+    requests:
+      storage: 2Gi
+status:
+  phase: Bound
+{#
+  The rendered server config, ported from upstream smoke/14-assert.yaml.j2 scripts 4 and 5.
+
+  One loop covers both rolegroups: their ConfigMaps are identical except for three lines of
+  zoo.cfg (the group-level configOverrides), and logback.xml and security.properties are
+  byte-identical. Upstream spends ~278 lines of shell per rolegroup to say this.
+
+  Asserting zoo.cfg exactly subsumes the configOverrides greps in `check-overrides`, and it is the
+  only thing in the whole suite that observes myidOffset: server.10 and .11 are the primary
+  rolegroup at offset 10, server.20 the secondary at offset 20. A broken offset would collide the
+  ids and this is where it would show.
+
+  `$jig/exact` is unconditional here because this case never runs with a Vector agent: everything
+  about the agent lives in `logging`, which is the case that has an aggregator to ship to. Worth
+  knowing if that ever changes: with an agent the operator adds a `vector.yaml` key and leaves
+  logback.xml untouched, checked against a real aggregator 2026-08-12.
+#}
+{% set client_tls = dimensions.use_server_tls or dimensions.use_client_auth_tls %}
+{% if client_tls %}{% set port = 2282 %}{% else %}{% set port = 2181 %}{% endif %}
+{% for role_group in ["primary", "secondary"] %}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-zk-server-{{ role_group }}
+  labels:
+    jig.stackable.tech/assertion: match
+data:
+  $jig/exact: true
+  logback.xml: |
+    <configuration>
+      <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+          <pattern>%d{ISO8601} [myid:%X{myid}] - %-5p [%t:%C{1}@%L] - %m%n</pattern>
+        </encoder>
+        <filter class="ch.qos.logback.classic.filter.ThresholdFilter">
+          <level>INFO</level>
+        </filter>
+      </appender>
+
+      <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <File>/stackable/log/zookeeper/zookeeper.log4j.xml</File>
+        <encoder class="ch.qos.logback.core.encoder.LayoutWrappingEncoder">
+          <layout class="ch.qos.logback.classic.log4j.XMLLayout" />
+        </encoder>
+        <filter class="ch.qos.logback.classic.filter.ThresholdFilter">
+          <level>INFO</level>
+        </filter>
+        <rollingPolicy class="ch.qos.logback.core.rolling.FixedWindowRollingPolicy">
+          <minIndex>1</minIndex>
+          <maxIndex>1</maxIndex>
+          <FileNamePattern>/stackable/log/zookeeper/zookeeper.log4j.xml.%i</FileNamePattern>
+        </rollingPolicy>
+        <triggeringPolicy class="ch.qos.logback.core.rolling.SizeBasedTriggeringPolicy">
+          <MaxFileSize>5MB</MaxFileSize>
+          <!--
+            checkIncrement defines how often file sizes are checked, because
+            checking them is a relatively costly operation.
+            checkIncrement was introduced in the SizeBasedTriggeringPolicy in
+            logback 1.3.6/1.4.6 as an Integer representing milliseconds. In logback
+            1.3.12/1.4.12, it was changed to a Duration, also accepting a unit.
+            Without a given unit, milliseconds are assumed. The logback manual is
+            misleading: In logback 1.5.8, checkIncrement is no longer used for the
+            SizeAndTimeBasedFileNamingAndTriggeringPolicy, but it is still used for
+            the SizeBasedTriggeringPolicy!
+            In prior versions of logback, setting this option has no effect.
+          -->
+          <checkIncrement>5000</checkIncrement>
+        </triggeringPolicy>
+      </appender>
+
+
+
+      <root level="INFO">
+        <appender-ref ref="CONSOLE" />
+        <appender-ref ref="FILE" />
+      </root>
+    </configuration>
+  security.properties: |
+    networkaddress.cache.negative.ttl=0
+    networkaddress.cache.ttl=5
+  zoo.cfg: |
+    admin.serverPort=8080
+    authProvider.x509=org.apache.zookeeper.server.auth.X509AuthenticationProvider
+    autopurge.purgeInterval=6
+    autopurge.snapRetainCount=3
+{%- if client_tls %}
+    client.portUnification=true
+{%- endif %}
+    clientPort={{ port }}
+    dataDir=/stackable/data
+    initLimit=5
+    metricsProvider.className=org.apache.zookeeper.metrics.prometheus.PrometheusMetricsProvider
+    metricsProvider.httpPort=7000
+    preAllocSize=16384
+{%- if role_group == "primary" %}
+    prop.common=group
+    prop.group=group
+{%- else %}
+    prop.common=role
+{%- endif %}
+    prop.role=role
+    server.10=test-zk-server-primary-0.test-zk-server-primary-headless.{{ namespace }}.svc.cluster.local\:2888\:3888;{{ port }}
+    server.11=test-zk-server-primary-1.test-zk-server-primary-headless.{{ namespace }}.svc.cluster.local\:2888\:3888;{{ port }}
+    server.20=test-zk-server-secondary-0.test-zk-server-secondary-headless.{{ namespace }}.svc.cluster.local\:2888\:3888;{{ port }}
+    serverCnxnFactory=org.apache.zookeeper.server.NettyServerCnxnFactory
+    snapSizeLimitInKb=102400
+{%- if dimensions.use_client_auth_tls %}
+    ssl.clientAuth=need
+{%- endif %}
+{%- if client_tls %}
+    ssl.hostnameVerification=true
+    ssl.keyStore.location=/stackable/server_tls/keystore.p12
+{%- endif %}
+    ssl.quorum.clientAuth=need
+    ssl.quorum.clientHostnameVerification=false
+    ssl.quorum.hostnameVerification=true
+    ssl.quorum.keyStore.location=/stackable/quorum_tls/keystore.p12
+    ssl.quorum.trustStore.location=/stackable/quorum_tls/truststore.p12
+{%- if client_tls %}
+    ssl.trustStore.location=/stackable/server_tls/truststore.p12
+{%- endif %}
+    sslQuorum=true
+    syncLimit=2
+    tickTime=3000
+{% endfor %}
