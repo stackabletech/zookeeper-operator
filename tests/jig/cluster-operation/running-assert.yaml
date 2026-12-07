@@ -17,3 +17,16 @@ metadata:
 status:
   conditions[type=Available]:
     status: "True"
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: data-test-zk-server-default-0
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  resources:
+    requests:
+      storage: 1Gi
+status:
+  phase: Bound

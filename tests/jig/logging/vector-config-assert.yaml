@@ -1,6 +1,5 @@
-# The Vector agent's whole config, as stackabletech/zookeeper-operator `smoke/14-assert` asserts it
-# when run with an aggregator. It is here rather than in `zk-smoke` because this is the only case
-# with a Vector agent.
+# The Vector agent's whole config. It is here rather than in `zk-smoke` because this is the only
+# case with a Vector agent.
 #
 # `check-log-aggregation` fails on a wrong source, input or endpoint, since events stop arriving.
 # What it cannot see is a setting that changes how they arrive: `compression`, `keepalive`, a buffer

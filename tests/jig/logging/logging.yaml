@@ -1,5 +1,3 @@
-# Migrated from zookeeper-operator tests/templates/kuttl/logging.
-#
 # Checks that ZooKeeper log output reaches a Vector aggregator in the expected shape, for both
 # automatic and custom log configuration. The aggregator's Vector config filters for specific
 # events and the python check asserts the counters moved.

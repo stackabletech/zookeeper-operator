@@ -1,20 +1,13 @@
-# Migrated from zookeeper-operator tests/templates/kuttl/cluster-operation.
-#
-# **Needs a zookeeper-operator newer than 26.7.0.** That release does not watch
-# PodDisruptionBudgets, RoleBindings, ServiceAccounts or Listeners (zookeeper-operator#1079), so
-# `delete-owned-resources` fails on the first of them, which is a true statement about it.
-#
 # Walks the cluster through running -> stopped -> paused -> running and checks both the CR
 # conditions and what actually happened to the StatefulSet. Then deletes everything the operator
 # owns and checks that the operator puts it back, and re-creates the role Listener and checks that
 # the discovery ConfigMap is left alone meanwhile.
 #
-# kuttl re-declared the whole ZookeeperCluster for each transition (four near-identical 35-line
-# manifests differing only in clusterOperation). Here the cluster is declared once and each
-# transition is a `patch:` step, so what changes between states is the only thing written down.
+# The cluster is declared once and each transition is a `patch:` step, so what changes between
+# states is the only thing written down.
 dimensions:
-  # Newest version only, matching which cases upstream puts on `zookeeper-latest`: this
-  # exercises operator behaviour, which does not vary by ZooKeeper patch version.
+  # Newest version only: this exercises operator behaviour, which does not vary by ZooKeeper patch
+  # version.
   - zookeeper_version: last
 
 tasks:
@@ -74,8 +67,7 @@ tasks:
       #
       # `remains:` is what makes that a claim rather than a restatement: zero replicas is already
       # true from the stop above, so without a window this matches on the first poll and passes
-      # before the operator could have acted on `stopped: false`. It could not fail. Upstream
-      # zookeeper-operator still cannot.
+      # before the operator could have acted on `stopped: false`, so it could never fail.
       - manifests: paused-assert.yaml
         remains: 30s
 
@@ -119,8 +111,9 @@ tasks:
   # labels for test-zk and has the ZookeeperCluster as controller owner, and each has to come back within 30s
   # with a new UID and that owner. Recreation needs a reconcile set off
   # by the deletion itself, so this fails for any kind the operator applies but does not watch. The
-  # owner reference leaves out what another controller derives from the operator's objects, such as
-  # the Service listener-operator creates for the Listener, which carries the same labels.
+  # owner reference leaves out what another controller derives from the operator's objects and
+  # labels the same way, such as the EndpointSlices of each Service. The Service listener-operator
+  # creates for the Listener is left out twice: its labels do not match the selector either.
   #
   # A reconcile re-applies every object, so one still running, or still due, when an object is
   # deleted recreates it whether or not the operator watches its kind. Each deletion therefore starts
@@ -135,13 +128,16 @@ tasks:
   # operator reconciles on that.
   #
   # `owned-assert.yaml` names every object the sweep has to reach, so one that drops its labels or
-  # its owner fails before the sweep rather than leaving it unnoticed. A kind the operator starts
-  # applying is not deleted until it is added here.
+  # its owner fails before the sweep rather than leaving it unnoticed. `check_owned_kinds.sh` covers
+  # the other direction: it asks the API server for every namespaced kind and fails on an owned
+  # object whose kind no `delete:` step below names, so a kind the operator starts applying has to
+  # be added here before the case passes again.
   - id: delete-owned-resources
     needs: [verify-znode]
     timeout: 10m
     steps:
       - manifests: owned-assert.yaml
+      - run: ./check_owned_kinds.sh "{{ namespace }}"
       - &settle
         manifests: rolled-out-assert.yaml
         remains: 5s
@@ -183,10 +179,11 @@ tasks:
   # reads it in that window, and deleting it as an orphan would break them for longer.
   #
   # `vars:` read the ConfigMap before the first step, so the task starts from the state the previous
-  # task left. The hold replaces upstream's `sleep 10` after the address appears: the reconcile set
-  # off by the Listener's status update has to leave the ConfigMap alone for the whole window.
+  # task left. The hold after the address appears is the claim: the reconcile set off by the
+  # Listener's status update has to leave the ConfigMap alone for the whole window.
   #
-  # Never shown to fail: on 26.7.0, without zookeeper-operator#1105, the ConfigMap stayed intact too.
+  # Not seen to fail: an operator without #1105 left the ConfigMap intact too, so this may not catch
+  # a regression of that fix.
   - id: recreate-role-listener
     needs: [delete-owned-resources]
     timeout: 5m

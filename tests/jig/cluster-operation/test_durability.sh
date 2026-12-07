@@ -4,9 +4,9 @@
 # Runs inside a zookeeper container. Asserts that ZooKeeper's data survives the cluster being
 # stopped and started again, which is the only thing that proves it writes to its PersistentVolume.
 #
-# The case already asserts the PVC is Bound at 1Gi. A dataDir pointed at the container's ephemeral
-# layer would bind that PVC, pass that assertion, serve clients happily, and lose everything on the
-# first restart, so `Bound` says a volume exists, not that anything is in it.
+# `running-assert.yaml` asserts the PVC is Bound at 1Gi. A dataDir pointed at the container's
+# ephemeral layer would bind that PVC, pass that assertion, serve clients happily, and lose
+# everything on the first restart, so `Bound` says a volume exists, not that anything is in it.
 #
 # Split into two subcommands rather than one script because the two halves belong at different points
 # in the DAG: write while the cluster is up, verify after it has been stopped, paused and restarted.

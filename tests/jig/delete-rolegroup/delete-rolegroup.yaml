@@ -1,8 +1,5 @@
-# Migrated from zookeeper-operator tests/templates/kuttl/delete-rolegroup.
-#
-# Removing a rolegroup from the CR must remove its StatefulSet. This is the case that needs a
-# negative assertion: kuttl expressed it as a separate 10-errors.yaml file, jig co-locates it as
-# `jig.stackable.tech/assertion: absent`.
+# Removing a rolegroup from the CR must remove its StatefulSet, asserted with
+# `jig.stackable.tech/assertion: absent` in remove-secondary.yaml.
 dimensions:
   - zookeeper_version
 

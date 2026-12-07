@@ -65,8 +65,8 @@ fi
 echo "[SUCCESS] the write landed at ${CHROOT_A}/probe in the global tree"
 
 # Control for the isolation check. If B's connection is simply broken, the `get` below fails for the
-# wrong reason and the test passes by accident, which is how upstream's test_tls.sh passed for
-# years. Prove the connection works before concluding anything from a failure on it.
+# wrong reason and the test passes by accident. Prove the connection works before concluding
+# anything from a failure on it.
 if ! output=$(zk "${SERVER}${CHROOT_B}" ls /); then
   echo "[ERROR] cannot connect through znode B's connection string, so the isolation check below"
   echo "        would prove nothing"

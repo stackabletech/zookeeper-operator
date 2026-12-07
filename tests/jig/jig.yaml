@@ -1,6 +1,3 @@
-# Needs zookeeper-operator 26.11.0 or later: on 26.7.0 (`--release 26.7`), zk-smoke fails its
-# zoo.cfg assertion, which expects the auto-purge defaults of #1068.
-#
 # Convention: use snake_case for all keys (consts, dimensions).
 # This allows dot notation in Tera templates: {{ consts.hdfs_version }}
 # Hyphenated names force bracket notation: {{ consts['hdfs-version'] }}

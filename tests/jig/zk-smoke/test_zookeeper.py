@@ -113,7 +113,7 @@ def check_monitoring(hosts):
 def check_quorum(hosts):
     """Assert the servers formed one ensemble: exactly one leader and the rest followers.
 
-    Not upstream. `ruok` answers the same way whether a server is in a quorum or came up
+    `ruok` answers the same way whether a server is in a quorum or came up
     standalone, so without this the suite passes on three servers that never found each other,
     which is also what makes it a test of `myidOffset`, since colliding myids are one way the
     ensemble fails to form.

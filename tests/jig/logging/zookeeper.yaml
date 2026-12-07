@@ -68,8 +68,8 @@ spec:
 ---
 #
 # Everything below is about the Vector sidecar itself, and it lives here rather than in `zk-smoke`
-# because this is the only case with an aggregator to ship to. Upstream `smoke/14-assert` checks
-# the same ten env vars when run with an aggregator.
+# because this is the only case with an aggregator to ship to: the ten env vars the operator sets
+# on it.
 #
 # Six of them can be *silently* wrong: they leave a healthy, ready container shipping nothing or
 # shipping unattributable logs. The other four decide which file Vector loads, where it keeps its

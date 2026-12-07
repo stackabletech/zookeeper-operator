@@ -1,14 +1,10 @@
 {#
   AuthenticationClass and SecretClass have no namespace, so their names are suffixed with the
-  namespace to keep them unique per combination. Upstream uses fixed names, which under any
-  parallelism has two combinations sharing one object: whichever finishes first deletes it out from
-  under the other. jig hid that until `Reactor::delete` learned about resource scope, because nothing
-  was deleting them at all.
+  namespace to keep them unique per combination. With a fixed name, two combinations running in
+  parallel share one object, and whichever finishes first deletes it out from under the other.
 
-  The CA secrets below are deliberately *not* suffixed. They live in `default`, are created by
-  secret-operator rather than applied by jig, and are never torn down by either, so per-combination
-  names would leak one CA per run forever instead of reusing one. Sharing a CA between combinations
-  is also just fine: autoGenerate is idempotent and they only need to trust it.
+  The CA secrets need no suffix: they live in the test namespace, so each combination gets its own
+  CA and it is deleted together with the namespace.
 #}
 {% if dimensions.use_client_auth_tls %}
 ---
@@ -130,8 +126,8 @@ spec:
   clusterRef:
     name: test-zk
 #
-# Shape assertions for every operator-managed resource, ported from upstream
-# smoke/13-assert.yaml.j2. Fields that are random per install are deliberately not asserted:
+# Shape assertions for every operator-managed resource. Fields that are random per install are
+# deliberately not asserted:
 # uids, resourceVersion, clusterIP on the listener Service, and its
 # `listener.stackable.tech/mnt.<UID>` selector key.
 #
@@ -183,7 +179,7 @@ spec:
           # envOverrides, merged. The role sets COMMON_VAR and ROLE_VAR; this group overrides
           # COMMON_VAR and adds GROUP_VAR, so group-value winning here is the merge working.
           # Compare the secondary rolegroup below, which keeps role-value: that pair is the actual
-          # claim, and the shell this replaced only ever checked one side of it.
+          # claim, and either half alone proves nothing about the merge.
           #
           # Matched by `name` rather than position: the operator emits MYID_OFFSET and four more
           # into the same array, so nothing here sits at a fixed index.
@@ -238,7 +234,7 @@ spec:
               memory: 512Mi
           # This rolegroup declares no envOverrides, so COMMON_VAR must still be the *role's*
           # value. That is the half that proves the primary group's override did not leak across
-          # rolegroups, and nothing tested it before.
+          # rolegroups.
           env:
             - name: COMMON_VAR
               value: role-value
@@ -487,10 +483,8 @@ subjects:
   - kind: ServiceAccount
     name: test-zk-serviceaccount
 ---
-# The discovery ConfigMap, ported from the first script in upstream smoke/14-assert.yaml.j2.
-# `$jig/exact: true` is the whole point: a subset match would not notice the operator adding or
-# renaming a key, which is exactly what that assertion exists to catch. Upstream needs ~20 lines of
-# heredoc, `yq -o=json` and `diff -u` to say this.
+# The discovery ConfigMap. `$jig/exact: true` is the whole point: a subset match would not notice
+# the operator adding or renaming a key, which is exactly what this assertion exists to catch.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -504,15 +498,13 @@ data:
   ZOOKEEPER_CLIENT_PORT: "{% if dimensions.use_server_tls or dimensions.use_client_auth_tls %}2282{% else %}2181{% endif %}"
   ZOOKEEPER_HOSTS: "test-zk-server.{{ namespace }}.svc.cluster.local:{% if dimensions.use_server_tls or dimensions.use_client_auth_tls %}2282{% else %}2181{% endif %}"
 ---
-# The znode's discovery ConfigMap, ported from the second script in upstream
-# smoke/14-assert.yaml.j2. This is the one that needed `$jig/regex`: the operator builds the chroot
-# from the ZookeeperZnode's `metadata.uid`, so two of these values are only knowable at run time.
-# Upstream reads the uid with `kubectl get zookeeperznode test-znode -o jsonpath='{.metadata.uid}'`
-# and seds it into a heredoc. Asserting the *shape* is the better test: the uid is random per
-# install, and the only interesting claim is that the operator built the path out of it.
+# The znode's discovery ConfigMap. The operator builds the chroot from the ZookeeperZnode's
+# `metadata.uid`, so two of these values are only knowable at run time. Asserting their *shape* is
+# the claim that matters: the uid is random per install, and what the operator has to get right is
+# building the path out of it.
 #
-# `$jig/regex` matches the whole value, so these patterns need no anchors
-# that is deliberately not the usual regex convention.
+# `$jig/regex` matches the whole value, so these patterns need no anchors. That is deliberately not
+# the usual regex convention.
 {% set znode_uid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}" %}
 {% if dimensions.use_server_tls or dimensions.use_client_auth_tls %}{% set client_port = 2282 %}{% else %}{% set client_port = 2181 %}{% endif %}
 apiVersion: v1
@@ -567,16 +559,15 @@ spec:
 status:
   phase: Bound
 {#
-  The rendered server config, ported from upstream smoke/14-assert.yaml.j2 scripts 4 and 5.
+  The rendered server config.
 
   One loop covers both rolegroups: their ConfigMaps are identical except for three lines of
   zoo.cfg (the group-level configOverrides), and logback.xml and security.properties are
-  byte-identical. Upstream spends ~278 lines of shell per rolegroup to say this.
+  byte-identical.
 
-  Asserting zoo.cfg exactly subsumes the configOverrides greps in `check-overrides`, and it is the
-  only thing in the whole suite that observes myidOffset: server.10 and .11 are the primary
-  rolegroup at offset 10, server.20 the secondary at offset 20. A broken offset would collide the
-  ids and this is where it would show.
+  Asserting zoo.cfg exactly is also the configOverrides check, and it is where myidOffset shows in
+  the server list: server.10 and .11 are the primary rolegroup at offset 10, server.20 the secondary
+  at offset 20. A broken offset would collide the ids and this is where it would show.
 
   `$jig/exact` is unconditional here because this case never runs with a Vector agent: everything
   about the agent lives in `logging`, which is the case that has an aggregator to ship to. Worth
