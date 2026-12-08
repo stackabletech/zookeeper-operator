@@ -42,10 +42,69 @@ status:
   readyReplicas: 3
   replicas: 3
 ---
-# The point of the test: the removed rolegroup's StatefulSet must go away.
+# The point of the test: everything the operator created for the removed rolegroup goes away.
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: test-zk-server-secondary
   labels:
     jig.stackable.tech/assertion: absent
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-zk-server-secondary
+  labels:
+    jig.stackable.tech/assertion: absent
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-zk-server-secondary-headless
+  labels:
+    jig.stackable.tech/assertion: absent
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-zk-server-secondary-metrics
+  labels:
+    jig.stackable.tech/assertion: absent
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  labels:
+    jig.stackable.tech/assertion: all
+    jig.stackable.tech/count: "0"
+    app.kubernetes.io/instance: test-zk
+    app.kubernetes.io/role-group: secondary
+---
+# The remaining rolegroup keeps its own objects, and the role keeps those it shares.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-zk-server-primary
+  labels:
+    jig.stackable.tech/assertion: match
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-zk-server-primary-headless
+  labels:
+    jig.stackable.tech/assertion: match
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-zk-server-primary-metrics
+  labels:
+    jig.stackable.tech/assertion: match
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: test-zk-server
+  labels:
+    jig.stackable.tech/assertion: match

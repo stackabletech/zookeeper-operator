@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Usage: znode.sh <host:port[chroot]> create <path> <value>
+#        znode.sh <host:port[chroot]> get <path> <value>
+#
+# Runs zkCli.sh in a ZooKeeper container. `get` passes when <path> reads back as <value>, and fails
+# with "no znode at <path>" when ZooKeeper has nothing there, which is the text the case's refusals
+# claim. Plaintext against the secure port works because the operator sets
+# client.portUnification=true.
+set -uo pipefail
+
+server=$1
+action=$2
+path=$3
+value=$4
+
+case "$action" in
+create)
+  if ! output=$(/stackable/zookeeper/bin/zkCli.sh -server "$server" create "$path" "$value" 2>&1); then
+    echo "$output"
+    echo "could not create $path through $server"
+    exit 1
+  fi
+  echo "created $path through $server"
+  ;;
+get)
+  output=$(/stackable/zookeeper/bin/zkCli.sh -server "$server" get "$path" 2>&1)
+  if grep -qxF "$value" <<<"$output"; then
+    echo "$path reads '$value' through $server"
+    exit 0
+  fi
+  echo "$output"
+  if grep -qE "Node does not exist|NoNode" <<<"$output"; then
+    echo "no znode at $path through $server"
+  else
+    echo "$path did not read back as '$value' through $server"
+  fi
+  exit 1
+  ;;
+*)
+  echo "unknown action $action"
+  exit 2
+  ;;
+esac

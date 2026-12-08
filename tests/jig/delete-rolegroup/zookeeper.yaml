@@ -55,3 +55,35 @@ metadata:
 status:
   readyReplicas: 2
   replicas: 2
+---
+# Everything the operator creates for the secondary rolegroup, shown to exist here so that their
+# absence after the removal means something.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-zk-server-secondary
+  labels:
+    jig.stackable.tech/assertion: match
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-zk-server-secondary-headless
+  labels:
+    jig.stackable.tech/assertion: match
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-zk-server-secondary-metrics
+  labels:
+    jig.stackable.tech/assertion: match
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  labels:
+    jig.stackable.tech/assertion: all
+    jig.stackable.tech/count: "2"
+    app.kubernetes.io/instance: test-zk
+    app.kubernetes.io/role-group: secondary

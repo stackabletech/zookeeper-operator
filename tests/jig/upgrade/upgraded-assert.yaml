@@ -1,0 +1,32 @@
+# `readyReplicas: 3` cannot show the upgrade, since it is 3 before the rotation too. Each pod's image
+# is what changes, so each pod is asserted, and then readiness, which from that point can only be
+# the new pods'.
+{% for ordinal in [0, 1, 2] %}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: test-zk-server-default-{{ ordinal }}
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  containers:
+    - name: zookeeper
+{%- if dimensions.zookeeper_version.custom_image %}
+      image: "{{ dimensions.zookeeper_version.custom_image }}"
+{%- else %}
+      image:
+        $jig/contains: '/zookeeper:{{ dimensions.zookeeper_version.version }}-stackable'
+{%- endif %}
+{% endfor %}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-zk-server-default
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 3
+  replicas: 3
+  updatedReplicas: 3

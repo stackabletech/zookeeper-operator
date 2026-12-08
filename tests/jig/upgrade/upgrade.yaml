@@ -1,0 +1,77 @@
+# The claim: changing `productVersion` replaces every server with the new version, the ensemble
+# forms again, and a znode written before the upgrade reads back after it.
+consts:
+  # The version the cluster starts on. The one it upgrades to is the `zookeeper_version` dimension's
+  # newest. A case can select only `last` from a dimension, so the old side is a const, and it has
+  # to be older than that newest value.
+  upgrade_from: "3.9.5"
+
+dimensions:
+  - zookeeper_version: last
+
+tasks:
+
+  - id: install-zookeeper
+    timeout: 10m
+    steps:
+      - manifests: zookeeper.yaml
+
+  - id: write-znode
+    needs: [install-zookeeper]
+    timeout: 5m
+    vars:
+      server: {apiVersion: v1, kind: ConfigMap, name: test-zk, field: data.ZOOKEEPER_HOSTS}
+    steps:
+      - run:
+          program: "{{ test_dir }}/znode.sh"
+          pod: test-zk-server-default-0
+          container: zookeeper
+          args: ["{{ vars.server }}", create, /upgrade-probe, written-before-the-upgrade]
+
+  # Two patches, because templating cannot leave a key out: an empty `custom:` would be sent as an
+  # empty image. A task skipped by its `if:` does not skip `upgrade-zookeeper`.
+  - id: set-version
+    needs: [write-znode]
+    if: not dimensions.zookeeper_version.custom_image
+    steps:
+      - patch:
+          apiVersion: zookeeper.stackable.tech/v1alpha1
+          kind: ZookeeperCluster
+          metadata:
+            name: test-zk
+          spec:
+            image:
+              productVersion: "{{ dimensions.zookeeper_version.version }}"
+
+  - id: set-version-and-custom-image
+    needs: [write-znode]
+    if: dimensions.zookeeper_version.custom_image
+    steps:
+      - patch:
+          apiVersion: zookeeper.stackable.tech/v1alpha1
+          kind: ZookeeperCluster
+          metadata:
+            name: test-zk
+          spec:
+            image:
+              productVersion: "{{ dimensions.zookeeper_version.version }}"
+              custom: "{{ dimensions.zookeeper_version.custom_image }}"
+
+  - id: upgrade-zookeeper
+    needs: [set-version, set-version-and-custom-image]
+    timeout: 10m
+    steps:
+      - manifests: upgraded-assert.yaml
+
+  # Read through the discovery ConfigMap, so any server of the new ensemble can answer.
+  - id: read-znode
+    needs: [upgrade-zookeeper]
+    timeout: 5m
+    vars:
+      server: {apiVersion: v1, kind: ConfigMap, name: test-zk, field: data.ZOOKEEPER_HOSTS}
+    steps:
+      - check:
+          program: "{{ test_dir }}/znode.sh"
+          pod: test-zk-server-default-0
+          container: zookeeper
+          args: ["{{ vars.server }}", get, /upgrade-probe, written-before-the-upgrade]

@@ -22,18 +22,59 @@ tasks:
     needs: [install-zookeeper]
     timeout: 5m
     # The two chroots and the connection string only exist once the operator has reconciled, so they
-    # are read off the discovery ConfigMaps rather than declared, which is what the operator's
-    # discovery contract is *for*.
+    # are read off the discovery ConfigMaps, as a client of the discovery contract reads them.
+    # Each claim is a step of its own, so the report names the one that broke.
     vars:
       server:   {apiVersion: v1, kind: ConfigMap, name: test-znode,   field: data.ZOOKEEPER_HOSTS}
       chroot_a: {apiVersion: v1, kind: ConfigMap, name: test-znode,   field: data.ZOOKEEPER_CHROOT}
       chroot_b: {apiVersion: v1, kind: ConfigMap, name: test-znode-b, field: data.ZOOKEEPER_CHROOT}
     steps:
+      # Two znodes with one chroot have nothing to isolate, and the refusals below would pass.
+      - run: |
+          if [ "{{ vars.chroot_a }}" = "{{ vars.chroot_b }}" ]; then
+            echo "both znodes report the chroot {{ vars.chroot_a }}"
+            exit 1
+          fi
+      # A client using znode A's connection string writes and reads back.
       - run:
-          program: test_znode.sh
+          program: "{{ test_dir }}/znode.sh"
           pod: test-zk-server-default-0
           container: zookeeper
-          args: ["{{ vars.server }}", "{{ vars.chroot_a }}", "{{ vars.chroot_b }}"]
+          args: ["{{ vars.server }}{{ vars.chroot_a }}", create, /probe, &value chroot-is-real]
+      - run:
+          program: "{{ test_dir }}/znode.sh"
+          pod: test-zk-server-default-0
+          container: zookeeper
+          args: ["{{ vars.server }}{{ vars.chroot_a }}", get, /probe, *value]
+      # The write sits at A's chroot in the global tree, read on a connection with no chroot, so the
+      # client landed where the discovery ConfigMap said and not somewhere else.
+      - run:
+          program: "{{ test_dir }}/znode.sh"
+          pod: test-zk-server-default-0
+          container: zookeeper
+          args: ["{{ vars.server }}", get, "{{ vars.chroot_a }}/probe", *value]
+      # Znode B does not see A's data at the same relative path. The control reads it through A in
+      # the same step, so the refusal is B's chroot and not a broken read.
+      - run:
+          program: "{{ test_dir }}/znode.sh"
+          pod: test-zk-server-default-0
+          container: zookeeper
+          args: ["{{ vars.server }}{{ vars.chroot_b }}", get, /probe, *value]
+        rejected: no znode at /probe through
+        control:
+          args: ["{{ vars.server }}{{ vars.chroot_a }}", get, /probe, *value]
+      # Naming A's path explicitly through B's connection does not escape B's chroot either: under
+      # it, the path resolves below B's own chroot. The control names the same path on a connection
+      # with no chroot.
+      - run:
+          program: "{{ test_dir }}/znode.sh"
+          pod: test-zk-server-default-0
+          container: zookeeper
+          args: ["{{ vars.server }}{{ vars.chroot_b }}", get, "{{ vars.chroot_a }}/probe", *value]
+        # The path is A's chroot, which the step only knows at run time.
+        rejected: {$jig/regex: 'no znode at /[^ ]+/probe through .+'}
+        control:
+          args: ["{{ vars.server }}", get, "{{ vars.chroot_a }}/probe", *value]
 
   # After the behaviour check, not alongside it: this points the ConfigMap at a chroot that was never
   # created, so anything testing real client behaviour has to have run already.

@@ -182,8 +182,9 @@ tasks:
   # task left. The hold after the address appears is the claim: the reconcile set off by the
   # Listener's status update has to leave the ConfigMap alone for the whole window.
   #
-  # Not seen to fail: an operator without #1105 left the ConfigMap intact too, so this may not catch
-  # a regression of that fix.
+  # A write to the ConfigMap in the window fails it, shown with an annotation patched in after the
+  # delete. No operator build has been shown to fail it: 26.7.0 leaves the ConfigMap intact too,
+  # without #1105, because it does not re-create the Listener.
   - id: recreate-role-listener
     needs: [delete-owned-resources]
     timeout: 5m

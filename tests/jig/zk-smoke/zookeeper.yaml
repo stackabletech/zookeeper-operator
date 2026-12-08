@@ -1,6 +1,6 @@
 {#
   AuthenticationClass and SecretClass have no namespace, so their names are suffixed with the
-  namespace to keep them unique per combination. With a fixed name, two combinations running in
+  namespace to keep them unique per combination. With fixed names, two combinations running in
   parallel share one object, and whichever finishes first deletes it out from under the other.
 
   The CA secrets need no suffix: they live in the test namespace, so each combination gets its own
@@ -498,10 +498,10 @@ data:
   ZOOKEEPER_CLIENT_PORT: "{% if dimensions.use_server_tls or dimensions.use_client_auth_tls %}2282{% else %}2181{% endif %}"
   ZOOKEEPER_HOSTS: "test-zk-server.{{ namespace }}.svc.cluster.local:{% if dimensions.use_server_tls or dimensions.use_client_auth_tls %}2282{% else %}2181{% endif %}"
 ---
-# The znode's discovery ConfigMap. The operator builds the chroot from the ZookeeperZnode's
-# `metadata.uid`, so two of these values are only knowable at run time. Asserting their *shape* is
-# the claim that matters: the uid is random per install, and what the operator has to get right is
-# building the path out of it.
+# The znode's discovery ConfigMap. It needs `$jig/regex`: the operator builds the chroot from the
+# ZookeeperZnode's `metadata.uid`, so two of these values are only knowable at run time. The shape
+# is what is asserted: the uid is random per install, and the only interesting claim is that the
+# operator built the path out of it.
 #
 # `$jig/regex` matches the whole value, so these patterns need no anchors. That is deliberately not
 # the usual regex convention.
@@ -559,20 +559,18 @@ spec:
 status:
   phase: Bound
 {#
-  The rendered server config.
+  What the operator derives into zoo.cfg, per rolegroup. The rest of the file moves with the
+  operator and the product and is not the claim.
 
-  One loop covers both rolegroups: their ConfigMaps are identical except for three lines of
-  zoo.cfg (the group-level configOverrides), and logback.xml and security.properties are
-  byte-identical.
-
-  Asserting zoo.cfg exactly is also the configOverrides check, and it is where myidOffset shows in
-  the server list: server.10 and .11 are the primary rolegroup at offset 10, server.20 the secondary
-  at offset 20. A broken offset would collide the ids and this is where it would show.
-
-  `$jig/exact` is unconditional here because this case never runs with a Vector agent: everything
-  about the agent lives in `logging`, which is the case that has an aggregator to ship to. Worth
-  knowing if that ever changes: with an agent the operator adds a `vector.yaml` key and leaves
-  logback.xml untouched, checked against a real aggregator 2026-08-12.
+  - The configOverrides precedence: the primary rolegroup overrides `prop.common` and adds
+    `prop.group`, the secondary inherits the role's `prop.common`, and both get `prop.role`.
+  - myidOffset: server.10 and .11 are the primary rolegroup at offset 10, server.20 the secondary at
+    offset 20. Nothing else in the suite observes the offset, and a broken one would collide the ids.
+  - The client port and client authentication the TLS dimensions select, and the auto-purge
+    defaults of #1068.
+  - Quorum TLS, which the operator turns on whatever the dimensions say: the servers authenticate
+    each other with the quorum keystore and truststore. No other check in the suite sees it.
+  - The JVM's DNS cache TTLs in security.properties.
 #}
 {% set client_tls = dimensions.use_server_tls or dimensions.use_client_auth_tls %}
 {% if client_tls %}{% set port = 2282 %}{% else %}{% set port = 2181 %}{% endif %}
@@ -585,101 +583,32 @@ metadata:
   labels:
     jig.stackable.tech/assertion: match
 data:
-  $jig/exact: true
-  logback.xml: |
-    <configuration>
-      <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
-        <encoder>
-          <pattern>%d{ISO8601} [myid:%X{myid}] - %-5p [%t:%C{1}@%L] - %m%n</pattern>
-        </encoder>
-        <filter class="ch.qos.logback.classic.filter.ThresholdFilter">
-          <level>INFO</level>
-        </filter>
-      </appender>
-
-      <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
-        <File>/stackable/log/zookeeper/zookeeper.log4j.xml</File>
-        <encoder class="ch.qos.logback.core.encoder.LayoutWrappingEncoder">
-          <layout class="ch.qos.logback.classic.log4j.XMLLayout" />
-        </encoder>
-        <filter class="ch.qos.logback.classic.filter.ThresholdFilter">
-          <level>INFO</level>
-        </filter>
-        <rollingPolicy class="ch.qos.logback.core.rolling.FixedWindowRollingPolicy">
-          <minIndex>1</minIndex>
-          <maxIndex>1</maxIndex>
-          <FileNamePattern>/stackable/log/zookeeper/zookeeper.log4j.xml.%i</FileNamePattern>
-        </rollingPolicy>
-        <triggeringPolicy class="ch.qos.logback.core.rolling.SizeBasedTriggeringPolicy">
-          <MaxFileSize>5MB</MaxFileSize>
-          <!--
-            checkIncrement defines how often file sizes are checked, because
-            checking them is a relatively costly operation.
-            checkIncrement was introduced in the SizeBasedTriggeringPolicy in
-            logback 1.3.6/1.4.6 as an Integer representing milliseconds. In logback
-            1.3.12/1.4.12, it was changed to a Duration, also accepting a unit.
-            Without a given unit, milliseconds are assumed. The logback manual is
-            misleading: In logback 1.5.8, checkIncrement is no longer used for the
-            SizeAndTimeBasedFileNamingAndTriggeringPolicy, but it is still used for
-            the SizeBasedTriggeringPolicy!
-            In prior versions of logback, setting this option has no effect.
-          -->
-          <checkIncrement>5000</checkIncrement>
-        </triggeringPolicy>
-      </appender>
-
-
-
-      <root level="INFO">
-        <appender-ref ref="CONSOLE" />
-        <appender-ref ref="FILE" />
-      </root>
-    </configuration>
-  security.properties: |
-    networkaddress.cache.negative.ttl=0
-    networkaddress.cache.ttl=5
-  zoo.cfg: |
-    admin.serverPort=8080
-    authProvider.x509=org.apache.zookeeper.server.auth.X509AuthenticationProvider
-    autopurge.purgeInterval=6
-    autopurge.snapRetainCount=3
-{%- if client_tls %}
-    client.portUnification=true
-{%- endif %}
-    clientPort={{ port }}
-    dataDir=/stackable/data
-    initLimit=5
-    metricsProvider.className=org.apache.zookeeper.metrics.prometheus.PrometheusMetricsProvider
-    metricsProvider.httpPort=7000
-    preAllocSize=16384
+  zoo.cfg:
+    $jig/lines:
 {%- if role_group == "primary" %}
-    prop.common=group
-    prop.group=group
+      - prop.common=group
+      - prop.group=group
 {%- else %}
-    prop.common=role
+      - prop.common=role
 {%- endif %}
-    prop.role=role
-    server.10=test-zk-server-primary-0.test-zk-server-primary-headless.{{ namespace }}.svc.cluster.local\:2888\:3888;{{ port }}
-    server.11=test-zk-server-primary-1.test-zk-server-primary-headless.{{ namespace }}.svc.cluster.local\:2888\:3888;{{ port }}
-    server.20=test-zk-server-secondary-0.test-zk-server-secondary-headless.{{ namespace }}.svc.cluster.local\:2888\:3888;{{ port }}
-    serverCnxnFactory=org.apache.zookeeper.server.NettyServerCnxnFactory
-    snapSizeLimitInKb=102400
+      - prop.role=role
+      - server.10=test-zk-server-primary-0.test-zk-server-primary-headless.{{ namespace }}.svc.cluster.local\:2888\:3888;{{ port }}
+      - server.11=test-zk-server-primary-1.test-zk-server-primary-headless.{{ namespace }}.svc.cluster.local\:2888\:3888;{{ port }}
+      - server.20=test-zk-server-secondary-0.test-zk-server-secondary-headless.{{ namespace }}.svc.cluster.local\:2888\:3888;{{ port }}
+      - clientPort={{ port }}
 {%- if dimensions.use_client_auth_tls %}
-    ssl.clientAuth=need
+      - ssl.clientAuth=need
 {%- endif %}
-{%- if client_tls %}
-    ssl.hostnameVerification=true
-    ssl.keyStore.location=/stackable/server_tls/keystore.p12
-{%- endif %}
-    ssl.quorum.clientAuth=need
-    ssl.quorum.clientHostnameVerification=false
-    ssl.quorum.hostnameVerification=true
-    ssl.quorum.keyStore.location=/stackable/quorum_tls/keystore.p12
-    ssl.quorum.trustStore.location=/stackable/quorum_tls/truststore.p12
-{%- if client_tls %}
-    ssl.trustStore.location=/stackable/server_tls/truststore.p12
-{%- endif %}
-    sslQuorum=true
-    syncLimit=2
-    tickTime=3000
+      - autopurge.purgeInterval=6
+      - autopurge.snapRetainCount=3
+      - sslQuorum=true
+      - ssl.quorum.clientAuth=need
+      - ssl.quorum.clientHostnameVerification=false
+      - ssl.quorum.hostnameVerification=true
+      - ssl.quorum.keyStore.location=/stackable/quorum_tls/keystore.p12
+      - ssl.quorum.trustStore.location=/stackable/quorum_tls/truststore.p12
+  security.properties:
+    $jig/lines:
+      - networkaddress.cache.negative.ttl=0
+      - networkaddress.cache.ttl=5
 {% endfor %}

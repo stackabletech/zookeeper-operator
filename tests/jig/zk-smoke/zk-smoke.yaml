@@ -14,9 +14,9 @@ tasks:
     steps:
       - manifests: zookeeper.yaml
 
-  # configOverrides and envOverrides are asserted declaratively in zookeeper.yaml (the exact zoo.cfg
-  # and the StatefulSet env), both polled by install-zookeeper. This is the one check that needs a
-  # shell: reading a file out of a running container.
+  # The overrides are asserted in zookeeper.yaml and polled by install-zookeeper: configOverrides in
+  # the rolegroups' zoo.cfg, envOverrides on the StatefulSets. This task reads a file out of a
+  # running container, which needs a shell.
   - id: check-containerdebug
     needs: [install-zookeeper]
     timeout: 2m
@@ -51,9 +51,9 @@ tasks:
   # seconds.
   #
   # Also checked: the refusals trust the servers and each has to be the servers' alert, with a
-  # certificate the servers accept as control. A refusal the client produces itself, for example by
-  # not trusting the client port's certificate, would pass whether or not the servers ask for a
-  # client certificate.
+  # certificate the servers accept as control. A client that does not trust the client port's
+  # certificate is refused whether or not the servers ask for a client certificate, so its refusal
+  # would prove nothing.
   - id: test-tls
     needs: [run-tests]
     if: dimensions.use_server_tls or dimensions.use_client_auth_tls
