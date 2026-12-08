@@ -28,10 +28,10 @@ tasks:
       server: {apiVersion: v1, kind: ConfigMap, name: test-zk, field: data.ZOOKEEPER_HOSTS}
     steps:
       - run:
-          program: test_durability.sh
+          program: "{{ test_dir }}/znode.sh"
           pod: test-zk-server-default-0
           container: zookeeper
-          args: [write, "{{ vars.server }}"]
+          args: ["{{ vars.server }}", create, /durability-probe, written-before-the-stop]
 
   # After write-znode, not just after install-zookeeper: stopping the cluster before the probe is
   # written would make the check below pass on an empty cluster.
@@ -100,10 +100,10 @@ tasks:
       # on. The data either survived or it did not, and a `check:` would retry that verdict until
       # the task deadline before reporting it.
       - run:
-          program: test_durability.sh
+          program: "{{ test_dir }}/znode.sh"
           pod: test-zk-server-default-0
           container: zookeeper
-          args: [verify, "{{ vars.server }}"]
+          args: ["{{ vars.server }}", get, /durability-probe, written-before-the-stop]
 
   # After verify-znode, because deleting the StatefulSet restarts the pod that check reads from.
   #
@@ -166,6 +166,16 @@ tasks:
       - *settle
       - delete: {apiVersion: v1, kind: ConfigMap, metadata: *owned}
         recreated: 30s
+      # The restarter rolls the StatefulSet twice here, once when the ConfigMap is gone and once when
+      # it is back, and the second roll can start after the first has finished. A `remains:` window
+      # fails when that roll lands inside it, so this retries until a whole window passes with
+      # nothing changing.
+      - check: |
+          state() { kubectl -n {{ namespace }} get pod test-zk-server-default-0 -o jsonpath='{.metadata.uid} {.status.conditions[?(@.type=="Ready")].status}'; }
+          before=$(state)
+          [ "${before#* }" = True ]
+          sleep 20
+          [ "$(state)" = "$before" ]
       - *settle
       - delete: {apiVersion: apps/v1, kind: StatefulSet, metadata: *owned}
         recreated: 30s

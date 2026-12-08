@@ -11,7 +11,19 @@ dimensions:
 
 tasks:
 
+  # With both sides on one version, the patch below changes nothing and every assertion after it
+  # matches on its first poll, so the case would pass without an upgrade having happened. That is
+  # what `--set zookeeper_version=3.9.5` produces, or a const left behind by a version bump.
+  - id: check-upgrade-path
+    steps:
+      - run: |
+          if [ "{{ consts.upgrade_from }}" = "{{ dimensions.zookeeper_version.version }}" ]; then
+            echo "upgrade_from {{ consts.upgrade_from }} is the version under test, so nothing would be upgraded"
+            exit 1
+          fi
+
   - id: install-zookeeper
+    needs: [check-upgrade-path]
     timeout: 10m
     steps:
       - manifests: zookeeper.yaml
