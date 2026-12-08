@@ -1,4 +1,4 @@
-# The Vector agent's whole config. It is here rather than in `zk-smoke` because this is the only
+# The Vector agent's whole config. It is here rather than in `smoke` because this is the only
 # case with a Vector agent.
 #
 # `check-log-aggregation` fails on a wrong source, input or endpoint, since events stop arriving.

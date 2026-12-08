@@ -34,7 +34,7 @@ presets:
   # the one without TLS.
   smoke_latest:
     cases:
-      - zk-smoke
+      - smoke
     set:
       use_server_tls: "false"
       use_client_auth_tls: "false"

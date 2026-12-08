@@ -67,7 +67,7 @@ spec:
                   configMap: zk-log-config
 ---
 #
-# Everything below is about the Vector sidecar itself, and it lives here rather than in `zk-smoke`
+# Everything below is about the Vector sidecar itself, and it lives here rather than in `smoke`
 # because this is the only case with an aggregator to ship to: the ten env vars the operator sets
 # on it.
 #

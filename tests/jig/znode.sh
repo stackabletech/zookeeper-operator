@@ -6,6 +6,10 @@
 # with "no znode at <path>" when ZooKeeper has nothing there, which is the text the case's refusals
 # claim. Plaintext against the secure port works because the operator sets
 # client.portUnification=true.
+#
+# -waitforconnection makes zkCli retry the connection for up to its 30s timeout before it runs the
+# command. Without it a single refused connection, such as a Service that does not route to a
+# freshly Ready pod yet, fails the command with ConnectionLoss.
 set -uo pipefail
 
 server=$1
@@ -15,7 +19,7 @@ value=$4
 
 case "$action" in
 create)
-  if ! output=$(/stackable/zookeeper/bin/zkCli.sh -server "$server" create "$path" "$value" 2>&1); then
+  if ! output=$(/stackable/zookeeper/bin/zkCli.sh -server "$server" -waitforconnection create "$path" "$value" 2>&1); then
     echo "$output"
     echo "could not create $path through $server"
     exit 1
@@ -23,7 +27,7 @@ create)
   echo "created $path through $server"
   ;;
 get)
-  output=$(/stackable/zookeeper/bin/zkCli.sh -server "$server" get "$path" 2>&1)
+  output=$(/stackable/zookeeper/bin/zkCli.sh -server "$server" -waitforconnection get "$path" 2>&1)
   if grep -qxF "$value" <<<"$output"; then
     echo "$path reads '$value' through $server"
     exit 0
