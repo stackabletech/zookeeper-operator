@@ -1,0 +1,89 @@
+---
+apiVersion: zookeeper.stackable.tech/v1alpha1
+kind: ZookeeperCluster
+metadata:
+  name: test-zk
+spec:
+  image:
+{%- if dimensions.zookeeper_version.custom_image %}
+    custom: "{{ dimensions.zookeeper_version.custom_image }}"
+{%- endif %}
+    productVersion: "{{ dimensions.zookeeper_version.version }}"
+    pullPolicy: IfNotPresent
+  clusterConfig:
+    tls:
+      serverSecretClass: null
+  servers:
+    config:
+      logging:
+        enableVectorAgent: false
+      resources:
+        storage:
+          data:
+            capacity: '1Gi'
+        cpu:
+          max: '500m'
+          min: '250m'
+        memory:
+          limit: '512Mi'
+    roleGroups:
+      primary:
+        replicas: 3
+        config:
+          myidOffset: 10
+      secondary:
+        replicas: 2
+        config:
+          myidOffset: 20
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-zk-server-primary
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 3
+  replicas: 3
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-zk-server-secondary
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 2
+  replicas: 2
+---
+# Everything the operator creates for the secondary rolegroup, shown to exist here so that their
+# absence after the removal means something.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-zk-server-secondary
+  labels:
+    jig.stackable.tech/assertion: match
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-zk-server-secondary-headless
+  labels:
+    jig.stackable.tech/assertion: match
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-zk-server-secondary-metrics
+  labels:
+    jig.stackable.tech/assertion: match
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  labels:
+    jig.stackable.tech/assertion: all
+    jig.stackable.tech/count: "2"
+    app.kubernetes.io/instance: test-zk
+    app.kubernetes.io/role-group: secondary

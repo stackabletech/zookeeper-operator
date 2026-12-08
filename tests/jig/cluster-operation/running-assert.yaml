@@ -1,0 +1,32 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-zk-server-default
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 1
+  replicas: 1
+---
+apiVersion: zookeeper.stackable.tech/v1alpha1
+kind: ZookeeperCluster
+metadata:
+  name: test-zk
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  conditions[type=Available]:
+    status: "True"
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: data-test-zk-server-default-0
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  resources:
+    requests:
+      storage: 1Gi
+status:
+  phase: Bound

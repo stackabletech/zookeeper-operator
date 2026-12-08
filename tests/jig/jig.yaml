@@ -1,0 +1,56 @@
+# Convention: use snake_case for all keys (consts, dimensions).
+# This allows dot notation in Tera templates: {{ consts.hdfs_version }}
+# Hyphenated names force bracket notation: {{ consts['hdfs-version'] }}
+consts:
+  testing_tools_image: oci.stackable.tech/sdp/testing-tools:0.3.0-stackable0.0.0-dev
+
+dimensions:
+  # type: image gives a dimension two fields, `.version` and `.custom_image`, so a manifest reads
+  # them separately rather than splitting a string.
+  # A case that only needs the newest version says so itself, `- zookeeper_version: last`, as
+  # `znode` and `cluster-operation` do. Keep this list in version order, since `last` is positional
+  # rather than a semver comparison.
+  zookeeper_version:
+    type: image
+    values: ["3.9.5", "3.9.6"]
+    default: "3.9.5"
+  use_server_tls:
+    type: bool
+  use_client_auth_tls:
+    type: bool
+
+# No `default_preset`: whether the cluster is OpenShift is detected, not a dimension, so a plain
+# `jig run` needs no preset to stay small.
+
+presets:
+  nightly:
+    set:
+      zookeeper_version: last
+      use_server_tls: "true"
+      use_client_auth_tls: "true"
+  # No `openshift` preset: on an OpenShift cluster `nightly` is that run, since OpenShift is
+  # detected.
+  # One case, everything at its last value except TLS: a bool's `last` is true, and the smoke run is
+  # the one without TLS.
+  smoke_latest:
+    cases:
+      - smoke
+    set:
+      use_server_tls: "false"
+      use_client_auth_tls: "false"
+    others: last
+
+# Put on the generated namespace before any task runs. jig applies what is declared here and
+# decides nothing, so a case needing `baseline` changes this line.
+namespace:
+  labels:
+    - name: pod-security.kubernetes.io/enforce
+      value: privileged
+      if: facts.cluster.openshift
+
+# As tests/release.yaml. `jig run` installs those the cluster lacks.
+operators:
+  commons: 0.0.0-dev
+  secret: 0.0.0-dev
+  listener: 0.0.0-dev
+  zookeeper: 0.0.0-dev

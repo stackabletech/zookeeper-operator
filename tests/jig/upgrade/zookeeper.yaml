@@ -1,0 +1,50 @@
+---
+apiVersion: zookeeper.stackable.tech/v1alpha1
+kind: ZookeeperCluster
+metadata:
+  name: test-zk
+spec:
+  image:
+    productVersion: "{{ consts.upgrade_from }}"
+    pullPolicy: IfNotPresent
+  servers:
+    config:
+      logging:
+        enableVectorAgent: false
+      resources:
+        storage:
+          data:
+            capacity: '1Gi'
+        cpu:
+          max: '500m'
+          min: '250m'
+        memory:
+          limit: '512Mi'
+    roleGroups:
+      default:
+        replicas: 3
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-zk-server-default
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 3
+  replicas: 3
+# Each server starts on the old version, so the upgrade below is a change of version.
+{% for ordinal in [0, 1, 2] %}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: test-zk-server-default-{{ ordinal }}
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  containers:
+    - name: zookeeper
+      image:
+        $jig/contains: '/zookeeper:{{ consts.upgrade_from }}-stackable'
+{% endfor %}

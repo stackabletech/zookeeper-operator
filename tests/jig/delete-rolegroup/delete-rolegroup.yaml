@@ -1,0 +1,19 @@
+# Removing a rolegroup from the CR removes everything the operator created for it: its StatefulSet
+# and pods, its ConfigMap and its headless and metrics Services. Each is shown to exist before the
+# removal, so its absence afterwards is the operator's doing and not a wrong name. The remaining
+# rolegroup and the role's PodDisruptionBudget stay.
+dimensions:
+  - zookeeper_version
+
+tasks:
+
+  - id: install-zookeeper
+    timeout: 10m
+    steps:
+      - manifests: zookeeper.yaml
+
+  - id: remove-secondary
+    needs: [install-zookeeper]
+    timeout: 10m
+    steps:
+      - manifests: remove-secondary.yaml

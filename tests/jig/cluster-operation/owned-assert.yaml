@@ -1,0 +1,129 @@
+# Every object the delete-owned-resources sweep is expected to delete, each carrying the labels it
+# selects by and the ZookeeperCluster as controller owner. Asserted before the sweep, because a `delete:`
+# step only fails when it matches nothing: an object that lost its labels or its owner would leave
+# the sweep quietly, as long as another object of its kind still matched.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-zk-server-default
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/instance: test-zk
+    app.kubernetes.io/managed-by: zookeeper.stackable.tech_zookeepercluster
+  ownerReferences:
+    - apiVersion: zookeeper.stackable.tech/v1alpha1
+      controller: true
+      kind: ZookeeperCluster
+      name: test-zk
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: test-zk-serviceaccount
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/instance: test-zk
+    app.kubernetes.io/managed-by: zookeeper.stackable.tech_zookeepercluster
+  ownerReferences:
+    - apiVersion: zookeeper.stackable.tech/v1alpha1
+      controller: true
+      kind: ZookeeperCluster
+      name: test-zk
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: test-zk-rolebinding
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/instance: test-zk
+    app.kubernetes.io/managed-by: zookeeper.stackable.tech_zookeepercluster
+  ownerReferences:
+    - apiVersion: zookeeper.stackable.tech/v1alpha1
+      controller: true
+      kind: ZookeeperCluster
+      name: test-zk
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: test-zk-server
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/instance: test-zk
+    app.kubernetes.io/managed-by: zookeeper.stackable.tech_zookeepercluster
+  ownerReferences:
+    - apiVersion: zookeeper.stackable.tech/v1alpha1
+      controller: true
+      kind: ZookeeperCluster
+      name: test-zk
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-zk
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/instance: test-zk
+    app.kubernetes.io/managed-by: zookeeper.stackable.tech_zookeepercluster
+  ownerReferences:
+    - apiVersion: zookeeper.stackable.tech/v1alpha1
+      controller: true
+      kind: ZookeeperCluster
+      name: test-zk
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-zk-server-default
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/instance: test-zk
+    app.kubernetes.io/managed-by: zookeeper.stackable.tech_zookeepercluster
+  ownerReferences:
+    - apiVersion: zookeeper.stackable.tech/v1alpha1
+      controller: true
+      kind: ZookeeperCluster
+      name: test-zk
+---
+apiVersion: listeners.stackable.tech/v1alpha1
+kind: Listener
+metadata:
+  name: test-zk-server
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/instance: test-zk
+    app.kubernetes.io/managed-by: zookeeper.stackable.tech_zookeepercluster
+  ownerReferences:
+    - apiVersion: zookeeper.stackable.tech/v1alpha1
+      controller: true
+      kind: ZookeeperCluster
+      name: test-zk
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-zk-server-default-headless
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/instance: test-zk
+    app.kubernetes.io/managed-by: zookeeper.stackable.tech_zookeepercluster
+  ownerReferences:
+    - apiVersion: zookeeper.stackable.tech/v1alpha1
+      controller: true
+      kind: ZookeeperCluster
+      name: test-zk
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-zk-server-default-metrics
+  labels:
+    jig.stackable.tech/assertion: match
+    app.kubernetes.io/instance: test-zk
+    app.kubernetes.io/managed-by: zookeeper.stackable.tech_zookeepercluster
+  ownerReferences:
+    - apiVersion: zookeeper.stackable.tech/v1alpha1
+      controller: true
+      kind: ZookeeperCluster
+      name: test-zk

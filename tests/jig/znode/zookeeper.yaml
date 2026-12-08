@@ -1,0 +1,72 @@
+---
+apiVersion: zookeeper.stackable.tech/v1alpha1
+kind: ZookeeperCluster
+metadata:
+  name: test-zk
+spec:
+  image:
+{%- if dimensions.zookeeper_version.custom_image %}
+    custom: "{{ dimensions.zookeeper_version.custom_image }}"
+{%- endif %}
+    productVersion: "{{ dimensions.zookeeper_version.version }}"
+    pullPolicy: IfNotPresent
+  servers:
+    config:
+      logging:
+        enableVectorAgent: false
+      resources:
+        storage:
+          data:
+            capacity: '1Gi'
+        cpu:
+          max: '500m'
+          min: '250m'
+        memory:
+          limit: '512Mi'
+    roleGroups:
+      default:
+        replicas: 1
+---
+apiVersion: zookeeper.stackable.tech/v1alpha1
+kind: ZookeeperZnode
+metadata:
+  name: test-znode
+spec:
+  clusterRef:
+    name: test-zk
+---
+# A second znode on the same cluster, so isolation between them is testable at all. Two znodes is
+# the whole point of the resource: every Stackable product that consumes ZooKeeper gets one, and
+# they share a cluster.
+apiVersion: zookeeper.stackable.tech/v1alpha1
+kind: ZookeeperZnode
+metadata:
+  name: test-znode-b
+spec:
+  clusterRef:
+    name: test-zk
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-zk-server-default
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 1
+  replicas: 1
+---
+# The operator creates a discovery ConfigMap named after the znode.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-znode
+  labels:
+    jig.stackable.tech/assertion: match
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-znode-b
+  labels:
+    jig.stackable.tech/assertion: match

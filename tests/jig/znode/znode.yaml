@@ -1,0 +1,99 @@
+# Two separate claims, in this order because the second destroys the setup for the first:
+#
+#   1. the chroot is a real boundary in the ZooKeeper tree: a client using the discovery ConfigMap
+#      lands inside it, and two znodes on one cluster cannot see each other's data
+#   2. the discovery ConfigMap tracks status.znodePath: the operator's plumbing
+#
+# The second alone passes even if no client ever honoured the chroot. The override in task 2 points
+# the ConfigMap at a path that was never created, so behaviour has to be checked before it runs.
+dimensions:
+  # Newest version only: this exercises operator behaviour, which does not vary by ZooKeeper patch
+  # version.
+  - zookeeper_version: last
+
+tasks:
+
+  - id: install-zookeeper
+    timeout: 10m
+    steps:
+      - manifests: zookeeper.yaml
+
+  - id: check-znode-behaviour
+    needs: [install-zookeeper]
+    timeout: 5m
+    # The two chroots and the connection string only exist once the operator has reconciled, so they
+    # are read off the discovery ConfigMaps, as a client of the discovery contract reads them.
+    # Each claim is a step of its own, so the report names the one that broke.
+    vars:
+      server:   {apiVersion: v1, kind: ConfigMap, name: test-znode,   field: data.ZOOKEEPER_HOSTS}
+      chroot_a: {apiVersion: v1, kind: ConfigMap, name: test-znode,   field: data.ZOOKEEPER_CHROOT}
+      chroot_b: {apiVersion: v1, kind: ConfigMap, name: test-znode-b, field: data.ZOOKEEPER_CHROOT}
+    steps:
+      # Two znodes with one chroot have nothing to isolate, and the refusals below would pass.
+      - run: |
+          if [ "{{ vars.chroot_a }}" = "{{ vars.chroot_b }}" ]; then
+            echo "both znodes report the chroot {{ vars.chroot_a }}"
+            exit 1
+          fi
+      # A client using znode A's connection string writes and reads back.
+      - run:
+          program: "{{ test_dir }}/znode.sh"
+          pod: test-zk-server-default-0
+          container: zookeeper
+          args: ["{{ vars.server }}{{ vars.chroot_a }}", create, /probe, &value chroot-is-real]
+      - run:
+          program: "{{ test_dir }}/znode.sh"
+          pod: test-zk-server-default-0
+          container: zookeeper
+          args: ["{{ vars.server }}{{ vars.chroot_a }}", get, /probe, *value]
+      # The write sits at A's chroot in the global tree, read on a connection with no chroot, so the
+      # client landed where the discovery ConfigMap said and not somewhere else.
+      - run:
+          program: "{{ test_dir }}/znode.sh"
+          pod: test-zk-server-default-0
+          container: zookeeper
+          args: ["{{ vars.server }}", get, "{{ vars.chroot_a }}/probe", *value]
+      # Znode B does not see A's data at the same relative path. The control reads it through A in
+      # the same step, so the refusal is B's chroot and not a broken read.
+      - run:
+          program: "{{ test_dir }}/znode.sh"
+          pod: test-zk-server-default-0
+          container: zookeeper
+          args: ["{{ vars.server }}{{ vars.chroot_b }}", get, /probe, *value]
+        rejected: no znode at /probe through
+        control:
+          args: ["{{ vars.server }}{{ vars.chroot_a }}", get, /probe, *value]
+      # Naming A's path explicitly through B's connection does not escape B's chroot either: under
+      # it, the path resolves below B's own chroot. The control names the same path on a connection
+      # with no chroot.
+      - run:
+          program: "{{ test_dir }}/znode.sh"
+          pod: test-zk-server-default-0
+          container: zookeeper
+          args: ["{{ vars.server }}{{ vars.chroot_b }}", get, "{{ vars.chroot_a }}/probe", *value]
+        # The path is A's chroot, which the step only knows at run time.
+        rejected: {$jig/regex: 'no znode at /[^ ]+/probe through .+'}
+        control:
+          args: ["{{ vars.server }}", get, "{{ vars.chroot_a }}/probe", *value]
+
+  # After the behaviour check, not alongside it: this points the ConfigMap at a chroot that was never
+  # created, so anything testing real client behaviour has to have run already.
+  - id: override-znode-path
+    needs: [check-znode-behaviour]
+    timeout: 5m
+    steps:
+      # The operator owns status.znodePath, so this stands in for it.
+      - patch:
+          apiVersion: zookeeper.stackable.tech/v1alpha1
+          kind: ZookeeperZnode
+          metadata:
+            name: test-znode
+          status:
+            znodePath: /znode-override
+        subresource: status
+
+  - id: check-discovery-configmap
+    needs: [override-znode-path]
+    timeout: 5m
+    steps:
+      - manifests: znode-override-assert.yaml
