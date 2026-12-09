@@ -1,0 +1,11 @@
+# The re-created role Listener has published an address again, which is the moment the operator
+# stops seeing a Listener without one.
+apiVersion: listeners.stackable.tech/v1alpha1
+kind: Listener
+metadata:
+  name: test-zk-server
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  ingressAddresses:
+    - address: {$jig/notEmpty: true}

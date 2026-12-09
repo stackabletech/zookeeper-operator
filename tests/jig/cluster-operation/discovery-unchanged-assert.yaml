@@ -1,0 +1,13 @@
+# The discovery ConfigMap as it was before the role Listener was deleted. A new UID means it was
+# deleted as an orphan and re-created; a new resourceVersion means it was written, such as blanked
+# while the Listener had no address and refilled once it had one.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-zk
+  uid: "{{ vars.uid }}"
+  resourceVersion: "{{ vars.resource_version }}"
+  labels:
+    jig.stackable.tech/assertion: match
+data:
+  ZOOKEEPER: "{{ vars.connection_string }}"

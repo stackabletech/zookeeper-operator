@@ -1,0 +1,43 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: zk-test-helper
+  labels:
+    app: zk-test-helper
+spec:
+  clusterIP: None
+  selector:
+    app: zk-test-helper
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: zk-test-helper
+  labels:
+    app: zk-test-helper
+spec:
+  replicas: 1
+  serviceName: zk-test-helper
+  selector:
+    matchLabels:
+      app: zk-test-helper
+  template:
+    metadata:
+      labels:
+        app: zk-test-helper
+    spec:
+      containers:
+        - name: zk-test-helper
+          image: {{ consts.testing_tools_image }}
+          stdin: true
+          tty: true
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: zk-test-helper
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 1
+  replicas: 1

@@ -1,0 +1,176 @@
+apiVersion: zookeeper.stackable.tech/v1alpha1
+kind: ZookeeperCluster
+metadata:
+  name: test-zk
+spec:
+  image:
+{%- if dimensions.zookeeper_version.custom_image %}
+    custom: "{{ dimensions.zookeeper_version.custom_image }}"
+{%- endif %}
+    productVersion: "{{ dimensions.zookeeper_version.version }}"
+    pullPolicy: IfNotPresent
+  clusterConfig:
+    vectorAggregatorConfigMapName: zookeeper-vector-aggregator-discovery
+  servers:
+    roleGroups:
+      # Logging configured through the CR.
+      automatic-log-config:
+        replicas: 1
+        config:
+          logging:
+            enableVectorAgent: true
+            containers:
+              prepare:
+                console:
+                  level: INFO
+                file:
+                  level: INFO
+                loggers:
+                  ROOT:
+                    level: INFO
+              vector:
+                console:
+                  level: INFO
+                file:
+                  level: INFO
+                loggers:
+                  ROOT:
+                    level: INFO
+              zookeeper:
+                console:
+                  level: INFO
+                file:
+                  level: INFO
+                loggers:
+                  ROOT:
+                    level: INFO
+        podOverrides:
+          spec:
+            containers:
+              - name: vector
+                volumeMounts:
+                  - name: prepared-logs
+                    mountPath: /stackable/log/prepared-logs
+            volumes:
+              - name: prepared-logs
+                configMap:
+                  name: prepared-logs
+      # Logging configured by a ConfigMap the test supplies.
+      custom-log-config:
+        replicas: 1
+        config:
+          logging:
+            enableVectorAgent: true
+            containers:
+              zookeeper:
+                custom:
+                  configMap: zk-log-config
+---
+#
+# Everything below is about the Vector sidecar itself, and it lives here rather than in `smoke`
+# because this is the only case with an aggregator to ship to: the ten env vars the operator sets
+# on it.
+#
+# Six of them can be *silently* wrong: they leave a healthy, ready container shipping nothing or
+# shipping unattributable logs. The other four decide which file Vector loads, where it keeps its
+# state and how much it logs about itself, which `vector-config-assert.yaml` cannot see.
+#
+# `check-log-aggregation` proves logs arrive. These prove the operator wired the thing that carries
+# them, which is the half that fails silently: the aggregator simply receives less than it should
+# and no assertion anywhere notices.
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-zk-server-automatic-log-config
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  template:
+    spec:
+      containers:
+        - name: vector
+          # Declared in a different order from the live object on purpose, so this fails under
+          # positional matching and passes as written.
+          env:
+            # The whole reason the sidecar exists: it finds the aggregator through the discovery
+            # ConfigMap named in `vectorAggregatorConfigMapName`. Point this at the wrong ConfigMap
+            # or the wrong key and vector starts, stays ready, and ships to nowhere.
+            - name: VECTOR_AGGREGATOR_ADDRESS
+              valueFrom:
+                configMapKeyRef:
+                  name: zookeeper-vector-aggregator-discovery
+                  key: ADDRESS
+            # What the log events say they came from, and the aggregator's own config filters on
+            # exactly these, so the rolegroup below reporting the same pair is a failure that would
+            # otherwise show up as "some counter did not move" three tasks later.
+            - name: ROLE_NAME
+              value: server
+            - name: ROLE_GROUP_NAME
+              value: automatic-log-config
+            - name: CLUSTER_NAME
+              value: test-zk
+            # Downward API rather than a literal, so a rename cannot desync it. Worth asserting
+            # because `metadata.name` is an equally valid-looking fieldPath and would be wrong.
+            - name: NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            # The directory vector tails. Wrong, and it tails an empty one forever.
+            - name: LOG_DIR
+              value: /stackable/log
+            - name: DATA_DIR
+              value: /stackable/log/_vector-state
+            - name: VECTOR_CONFIG_YAML
+              value: /stackable/config/vector.yaml
+            - name: VECTOR_FILE_LOG_LEVEL
+              value: info
+            - name: VECTOR_LOG
+              value: info
+status:
+  readyReplicas: 1
+  replicas: 1
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-zk-server-custom-log-config
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  template:
+    spec:
+      containers:
+        # The other half of the rolegroup-attribution claim: identical to the group above except
+        # ROLE_GROUP_NAME, which is what makes the two documents together a test rather than two
+        # copies of one.
+        - name: vector
+          env:
+            - name: VECTOR_AGGREGATOR_ADDRESS
+              valueFrom:
+                configMapKeyRef:
+                  name: zookeeper-vector-aggregator-discovery
+                  key: ADDRESS
+            - name: ROLE_NAME
+              value: server
+            - name: ROLE_GROUP_NAME
+              value: custom-log-config
+            - name: CLUSTER_NAME
+              value: test-zk
+            - name: NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: LOG_DIR
+              value: /stackable/log
+            - name: DATA_DIR
+              value: /stackable/log/_vector-state
+            - name: VECTOR_CONFIG_YAML
+              value: /stackable/config/vector.yaml
+            - name: VECTOR_FILE_LOG_LEVEL
+              value: info
+            - name: VECTOR_LOG
+              value: info
+status:
+  readyReplicas: 1
+  replicas: 1

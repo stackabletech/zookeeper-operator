@@ -1,0 +1,108 @@
+# Rendered as a Tera template by the `helm:` step that names it, then piped to helm on stdin.
+---
+role: Aggregator
+service:
+  ports:
+  - name: api
+    port: 8686
+    protocol: TCP
+    targetPort: 8686
+  - name: vector
+    port: 6123
+    protocol: TCP
+    targetPort: 6000
+customConfig:
+  api:
+    address: 0.0.0.0:8686
+    enabled: true
+  sources:
+    vector:
+      address: 0.0.0.0:6000
+      type: vector
+      version: "2"
+  transforms:
+    validEvents:
+      type: filter
+      inputs: [vector]
+      condition: is_null(.errors)
+    filteredAutomaticLogConfigPrepare:
+      type: filter
+      inputs: [validEvents]
+      condition: |-
+        .pod == "test-zk-server-automatic-log-config-0" && .container == "prepare"
+    filteredAutomaticLogConfigContainerdebug:
+      type: filter
+      inputs: [validEvents]
+      condition: |-
+        .pod == "test-zk-server-automatic-log-config-0" && .container == "containerdebug"
+    filteredAutomaticLogConfigVector:
+      type: filter
+      inputs: [validEvents]
+      condition: |-
+        .pod == "test-zk-server-automatic-log-config-0" && .container == "vector"
+    filteredAutomaticLogConfigZookeeper:
+      type: filter
+      inputs: [validEvents]
+      condition: |-
+        .pod == "test-zk-server-automatic-log-config-0" && .container == "zookeeper"
+    filteredCustomLogConfigPrepare:
+      type: filter
+      inputs: [validEvents]
+      condition: |-
+        .pod == "test-zk-server-custom-log-config-0" && .container == "prepare"
+    filteredCustomLogConfigContainerdebug:
+      type: filter
+      inputs: [validEvents]
+      condition: |-
+        .pod == "test-zk-server-custom-log-config-0" && .container == "containerdebug"
+    filteredCustomLogConfigVector:
+      type: filter
+      inputs: [validEvents]
+      condition: |-
+        .pod == "test-zk-server-custom-log-config-0" && .container == "vector"
+    filteredCustomLogConfigZookeeper:
+      type: filter
+      inputs: [validEvents]
+      condition: |-
+        .pod == "test-zk-server-custom-log-config-0" && .container == "zookeeper"
+    # Without it, nothing shows the prepared events arrived, and `filteredInvalidEvents` stays at
+    # zero just as well when the agent never read them.
+    filteredPreparedLogsLog4j:
+      type: filter
+      inputs: [validEvents]
+      condition: |-
+        .pod == "test-zk-server-automatic-log-config-0" && .container == "prepared-logs"
+    filteredInvalidEvents:
+      type: filter
+      inputs: [vector]
+      condition: |-
+        .timestamp == from_unix_timestamp!(0) ||
+        is_null(.level) ||
+        is_null(.logger) ||
+        is_null(.message)
+  sinks:
+    test:
+      inputs: [filtered*]
+      type: blackhole
+    # Every event the agents sent, as JSON in the aggregator's log, which `--dump-dir` keeps. A
+    # `filtered*` transform that stays at zero only reports a count; this shows which pod and
+    # container names did arrive. `drop_newest`, so a stalling stdout cannot fail the test.
+    stdout:
+      inputs: [vector]
+      type: console
+      encoding:
+        codec: json
+      buffer:
+        when_full: drop_newest
+{%- if env.VECTOR_AGGREGATOR %}
+    # Forward everything on to an aggregator outside the run, when one is configured. `drop_newest`
+    # so back pressure from it cannot fail a test that is not about it.
+    aggregator:
+      inputs: [vector]
+      type: vector
+      routing:
+        endpoints:
+          - {{ env.VECTOR_AGGREGATOR }}
+      buffer:
+        when_full: drop_newest
+{%- endif %}

@@ -1,0 +1,110 @@
+# Same cluster, secondary rolegroup dropped.
+apiVersion: zookeeper.stackable.tech/v1alpha1
+kind: ZookeeperCluster
+metadata:
+  name: test-zk
+spec:
+  image:
+{%- if dimensions.zookeeper_version.custom_image %}
+    custom: "{{ dimensions.zookeeper_version.custom_image }}"
+{%- endif %}
+    productVersion: "{{ dimensions.zookeeper_version.version }}"
+    pullPolicy: IfNotPresent
+  clusterConfig:
+    tls:
+      serverSecretClass: null
+  servers:
+    config:
+      logging:
+        enableVectorAgent: false
+      resources:
+        storage:
+          data:
+            capacity: '1Gi'
+        cpu:
+          max: '500m'
+          min: '250m'
+        memory:
+          limit: '512Mi'
+    roleGroups:
+      primary:
+        replicas: 3
+        config:
+          myidOffset: 10
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-zk-server-primary
+  labels:
+    jig.stackable.tech/assertion: match
+status:
+  readyReplicas: 3
+  replicas: 3
+---
+# The point of the test: everything the operator created for the removed rolegroup goes away.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-zk-server-secondary
+  labels:
+    jig.stackable.tech/assertion: absent
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-zk-server-secondary
+  labels:
+    jig.stackable.tech/assertion: absent
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-zk-server-secondary-headless
+  labels:
+    jig.stackable.tech/assertion: absent
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-zk-server-secondary-metrics
+  labels:
+    jig.stackable.tech/assertion: absent
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  labels:
+    jig.stackable.tech/assertion: all
+    jig.stackable.tech/count: "0"
+    app.kubernetes.io/instance: test-zk
+    app.kubernetes.io/role-group: secondary
+---
+# The remaining rolegroup keeps its own objects, and the role keeps those it shares.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-zk-server-primary
+  labels:
+    jig.stackable.tech/assertion: match
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-zk-server-primary-headless
+  labels:
+    jig.stackable.tech/assertion: match
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-zk-server-primary-metrics
+  labels:
+    jig.stackable.tech/assertion: match
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: test-zk-server
+  labels:
+    jig.stackable.tech/assertion: match

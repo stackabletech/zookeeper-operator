@@ -1,0 +1,311 @@
+# The Vector agent's whole config. It is here rather than in `smoke` because this is the only
+# case with a Vector agent.
+#
+# `check-log-aggregation` fails on a wrong source, input or endpoint, since events stop arriving.
+# What it cannot see is a setting that changes how they arrive: `compression`, `keepalive`, a buffer
+# or batch option. So every mapping is `$jig/exact`, and a key the operator adds is a mismatch.
+# Lists match by position and an extra trailing element passes, because `$jig/exact` does not apply
+# to sequences.
+#
+# `${...}` is Vector's own interpolation from the container environment, so it stays literal here;
+# the env side is asserted in zookeeper.yaml. That is also why both rolegroups get the same file.
+{% for role_group in ["automatic-log-config", "custom-log-config"] %}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-zk-server-{{ role_group }}
+  labels:
+    jig.stackable.tech/assertion: match
+data:
+  vector.yaml:
+    $jig/yaml:
+      $jig/exact: true
+      data_dir: ${DATA_DIR}
+
+      log_schema:
+        $jig/exact: true
+        host_key: pod
+
+      sources:
+        $jig/exact: true
+        # Reads the internal Vector logs
+        vector:
+          $jig/exact: true
+          type: internal_logs
+
+        files_stdout:
+          $jig/exact: true
+          type: file
+          include:
+            - ${LOG_DIR}/*/*.stdout.log
+
+        files_stderr:
+          $jig/exact: true
+          type: file
+          include:
+            - ${LOG_DIR}/*/*.stderr.log
+
+        files_log4j:
+          $jig/exact: true
+          type: file
+          include:
+            - ${LOG_DIR}/*/*.log4j.xml
+          line_delimiter: "\r\n"
+          multiline:
+            $jig/exact: true
+            mode: halt_before
+            start_pattern: ^<log4j:event
+            condition_pattern: ^<log4j:event
+            timeout_ms: 1000
+
+        # Reads the logs of the containerdebug process
+        files_tracing_rs:
+          $jig/exact: true
+          type: file
+          include:
+            - ${LOG_DIR}/*/*.tracing-rs.json
+
+      transforms:
+        $jig/exact: true
+        processed_files_stdout:
+          $jig/exact: true
+          inputs:
+            - files_stdout
+          type: remap
+          source: |
+            .logger = "ROOT"
+            .level = "INFO"
+
+        processed_files_stderr:
+          $jig/exact: true
+          inputs:
+            - files_stderr
+          type: remap
+          source: |
+            .logger = "ROOT"
+            .level = "ERROR"
+
+        processed_files_log4j:
+          $jig/exact: true
+          inputs:
+            - files_log4j
+          type: remap
+          source: |
+            raw_message = string!(.message)
+
+            .timestamp = now()
+            .logger = ""
+            .level = "INFO"
+            .message = ""
+            .errors = []
+
+            # Wrap the event so that the log4j namespace is defined when parsing the event
+            wrapped_xml_event = "<root xmlns:log4j=\"http://jakarta.apache.org/log4j/\">" + raw_message + "</root>"
+            parsed_event, err = parse_xml(wrapped_xml_event)
+            if err != null {
+              error = "XML not parsable: " + err
+              .errors = push(.errors, error)
+              log(error, level: "warn")
+              .message = raw_message
+            } else {
+              root = object!(parsed_event.root)
+              if !is_object(root.event) {
+                error = "Parsed event contains no \"event\" tag."
+                .errors = push(.errors, error)
+                log(error, level: "warn")
+                .message = raw_message
+              } else {
+                if keys(root) != ["event"] {
+                  .errors = push(.errors, "Parsed event contains multiple tags: " + join!(keys(root), ", "))
+                }
+                event = object!(root.event)
+
+                epoch_milliseconds, err = to_int(event.@timestamp)
+                if err == null && epoch_milliseconds != 0 {
+                  converted_timestamp, err = from_unix_timestamp(epoch_milliseconds, "milliseconds")
+                  if err == null {
+                    .timestamp = converted_timestamp
+                  } else {
+                    .errors = push(.errors, "Time not parsable, using current time instead: " + err)
+                  }
+                } else {
+                  .errors = push(.errors, "Timestamp not found, using current time instead.")
+                }
+
+                .logger, err = string(event.@logger)
+                if err != null || is_empty(.logger) {
+                  .errors = push(.errors, "Logger not found.")
+                }
+
+                level, err = string(event.@level)
+                if err != null {
+                  .errors = push(.errors, "Level not found, using \"" + .level + "\" instead.")
+                } else if !includes(["TRACE", "DEBUG", "INFO", "WARN", "ERROR", "FATAL"], level) {
+                  .errors = push(.errors, "Level \"" + level + "\" unknown, using \"" + .level + "\" instead.")
+                } else {
+                  .level = level
+                }
+
+                message, err = string(event.message)
+                if err != null || is_empty(message) {
+                  .errors = push(.errors, "Message not found.")
+                }
+                throwable = string(event.throwable) ?? ""
+                .message = join!(compact([message, throwable]), "\n")
+              }
+            }
+
+        # Transforms the tracing-rs JSON logs written by the containerdebug process
+        processed_files_tracing_rs:
+          $jig/exact: true
+          inputs:
+            - files_tracing_rs
+          type: remap
+          source: |
+            raw_message = string!(.message)
+
+            .timestamp = now()
+            .logger = ""
+            .level = "INFO"
+            .message = ""
+            .errors = []
+
+            parsed_event, err = parse_json(raw_message)
+            if err != null {
+              error = "JSON not parsable: " + err
+              .errors = push(.errors, error)
+              log(error, level: "warn")
+              .message = raw_message
+            } else if !is_object(parsed_event) {
+              error = "Parsed event is not a JSON object."
+              .errors = push(.errors, error)
+              log(error, level: "warn")
+              .message = raw_message
+            } else {
+              event = object!(parsed_event)
+
+              timestamp_string, err = string(event.timestamp)
+              if err == null {
+                parsed_timestamp, err = parse_timestamp(timestamp_string, "%+")
+                if err == null {
+                  .timestamp = parsed_timestamp
+                } else {
+                  .errors = push(.errors, "Timestamp not parsable, using current time instead: " + err)
+                }
+              } else {
+                .errors = push(.errors, "Timestamp not found, using current time instead.")
+              }
+
+              .logger, err = string(event.target)
+              if err != null || is_empty(.logger) {
+                .errors = push(.errors, "Logger/target not found.")
+              }
+
+              level, err = string(event.level)
+              if err != null {
+                .errors = push(.errors, "Level not found, using \"" + .level + "\" instead.")
+              } else if !includes(["TRACE", "DEBUG", "INFO", "WARN", "ERROR", "FATAL"], upcase(level)) {
+                .errors = push(.errors, "Level \"" + level + "\" unknown, using \"" + .level + "\" instead.")
+              } else {
+                .level = upcase(level)
+              }
+
+              fields, err = object(event.fields)
+              if err == null {
+                message, err = string(fields.message)
+                if err == null {
+                  # The message is prepended to the other fields, so remove it from
+                  # them.
+                  del(fields.message)
+                } else {
+                  # Keep an unusable message among the other fields instead of
+                  # discarding its content.
+                  message = ""
+                }
+
+                other_fields = encode_key_value(fields, field_delimiter: "\n")
+                .message = join!(compact([message, other_fields]), "\n\n")
+              } else {
+                .errors = push(.errors, "Fields are not an object.")
+                # Fall back to the raw line, so that its content is not lost.
+                .message = raw_message
+              }
+
+              if is_empty(.message) {
+                .errors = push(.errors, "Message not found.")
+              }
+            }
+
+        # Extends the processed files with the fields "container" and "file"
+        extended_logs_files:
+          $jig/exact: true
+          inputs:
+            - processed_files_stdout
+            - processed_files_stderr
+            - processed_files_log4j
+            - processed_files_tracing_rs
+          type: remap
+          source: |
+            del(.source_type)
+            if .errors == [] {
+              del(.errors)
+            }
+            . |= parse_regex!(.file, r'^${LOG_DIR}/(?P<container>.*?)/(?P<file>.*?)$')
+
+        # Filters the logs of the Vector agent according to the defined log level
+        filtered_logs_vector:
+          $jig/exact: true
+          inputs:
+            - vector
+          type: filter
+          condition: >
+            (.metadata.level == "TRACE" && "${VECTOR_FILE_LOG_LEVEL}" == "trace") ||
+            (.metadata.level == "DEBUG" && includes(["trace", "debug"], "${VECTOR_FILE_LOG_LEVEL}")) ||
+            (.metadata.level == "INFO" && includes(["trace", "debug", "info"], "${VECTOR_FILE_LOG_LEVEL}")) ||
+            (.metadata.level == "WARN" && includes(["trace", "debug", "info", "warn"], "${VECTOR_FILE_LOG_LEVEL}")) ||
+            (.metadata.level == "ERROR" && includes(["trace", "debug", "info", "warn", "error"], "${VECTOR_FILE_LOG_LEVEL}"))
+
+        # Aligns the logs of the Vector agent with the common format
+        extended_logs_vector:
+          $jig/exact: true
+          inputs:
+            - filtered_logs_vector
+          type: remap
+          source: |
+            .container = "vector"
+            .level = .metadata.level
+            .logger = .metadata.module_path
+            if exists(.file) { .processed_file = del(.file) }
+            del(.metadata)
+            del(.pid)
+            del(.source_type)
+
+        # Add the fields "namespace", "cluster", "role" and "roleGroup" to all logs
+        extended_logs:
+          $jig/exact: true
+          inputs:
+            - extended_logs_files
+            - extended_logs_vector
+          type: remap
+          source: |
+            .namespace = "${NAMESPACE}"
+            .cluster = "${CLUSTER_NAME}"
+            .role = "${ROLE_NAME}"
+            .roleGroup = "${ROLE_GROUP_NAME}"
+
+      sinks:
+        $jig/exact: true
+        # Forward the logs to the Vector aggregator
+        aggregator:
+          $jig/exact: true
+          inputs:
+            - extended_logs
+          type: vector
+          routing:
+            $jig/exact: true
+            endpoints:
+              - ${VECTOR_AGGREGATOR_ADDRESS}
+          compression: zstd
+          keepalive: {$jig/exact: true}
+{% endfor %}
