@@ -1,0 +1,49 @@
+# Three znodes on test-zk for the cleanup tasks. They are separate from test-znode and test-znode-b
+# so that overriding and deleting them leaves those alone.
+#
+# other-znode owns the data that has to survive. overriding-znode later has its status.znodePath
+# pointed at it. plain-znode is the control with no override.
+apiVersion: zookeeper.stackable.tech/v1alpha1
+kind: ZookeeperZnode
+metadata:
+  name: other-znode
+spec:
+  clusterRef:
+    name: test-zk
+---
+apiVersion: zookeeper.stackable.tech/v1alpha1
+kind: ZookeeperZnode
+metadata:
+  name: overriding-znode
+spec:
+  clusterRef:
+    name: test-zk
+---
+apiVersion: zookeeper.stackable.tech/v1alpha1
+kind: ZookeeperZnode
+metadata:
+  name: plain-znode
+spec:
+  clusterRef:
+    name: test-zk
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: other-znode
+  labels:
+    jig.stackable.tech/assertion: match
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: overriding-znode
+  labels:
+    jig.stackable.tech/assertion: match
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: plain-znode
+  labels:
+    jig.stackable.tech/assertion: match

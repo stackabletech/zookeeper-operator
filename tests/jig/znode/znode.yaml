@@ -97,3 +97,123 @@ tasks:
     timeout: 5m
     steps:
       - manifests: znode-override-assert.yaml
+
+  # What deleting a ZookeeperZnode does to ZooKeeper. status.znodePath is writable by anyone with
+  # RBAC on the status subresource, so the operator must never delete a path taken from it: it
+  # deletes the znode derived from the object's own uid and keeps an overridden one.
+  #
+  # Needs only install-zookeeper: these znodes are separate from the ones the tasks above use.
+  - id: install-cleanup-znodes
+    needs: [install-zookeeper]
+    timeout: 5m
+    steps:
+      - manifests: znodes-cleanup.yaml
+
+  # The data that has to survive the deletion below, written under other-znode's path through a
+  # connection with no chroot.
+  - id: write-other-znode-data
+    needs: [install-cleanup-znodes]
+    timeout: 5m
+    vars:
+      server: {apiVersion: v1, kind: ConfigMap, name: test-znode, field: data.ZOOKEEPER_HOSTS}
+      other_chroot: {apiVersion: v1, kind: ConfigMap, name: other-znode, field: data.ZOOKEEPER_CHROOT}
+    steps:
+      - run:
+          program: "{{ test_dir }}/znode.sh"
+          pod: test-zk-server-default-0
+          container: zookeeper
+          args: ["{{ vars.server }}", create, "{{ vars.other_chroot }}/data", x]
+      # A child, because the cleanup deletes recursively and a parent alone would not show it.
+      - run:
+          program: "{{ test_dir }}/znode.sh"
+          pod: test-zk-server-default-0
+          container: zookeeper
+          args: ["{{ vars.server }}", create, "{{ vars.other_chroot }}/data/child", y]
+      - run:
+          program: "{{ test_dir }}/znode.sh"
+          pod: test-zk-server-default-0
+          container: zookeeper
+          args: ["{{ vars.server }}", get, "{{ vars.other_chroot }}/data/child", y]
+
+  # Deleting a ZookeeperZnode whose status.znodePath was overridden keeps the overridden znode, with
+  # its data, and deletes only the znode derived from its own uid.
+  - id: delete-overriding-znode
+    needs: [write-other-znode-data]
+    timeout: 5m
+    vars:
+      server: {apiVersion: v1, kind: ConfigMap, name: test-znode, field: data.ZOOKEEPER_HOSTS}
+      other_chroot: {apiVersion: v1, kind: ConfigMap, name: other-znode, field: data.ZOOKEEPER_CHROOT}
+      uid: {apiVersion: zookeeper.stackable.tech/v1alpha1, kind: ZookeeperZnode, name: overriding-znode, field: metadata.uid}
+    steps:
+      # The znode that has to be gone afterwards is there now, so its absence is the operator's doing.
+      - run:
+          program: "{{ test_dir }}/znode.sh"
+          pod: test-zk-server-default-0
+          container: zookeeper
+          args: ["{{ vars.server }}", exists, "/znode-{{ vars.uid }}"]
+      # The operator owns status.znodePath, so this stands in for whoever overrides it.
+      - patch:
+          apiVersion: zookeeper.stackable.tech/v1alpha1
+          kind: ZookeeperZnode
+          metadata:
+            name: overriding-znode
+          status:
+            znodePath: "{{ vars.other_chroot }}"
+        subresource: status
+      # Delete only once the operator has reconciled the override, or the deletion would clean up
+      # the derived path, which is not the case under test.
+      - manifests: overriding-znode-configmap-assert.yaml
+      - delete:
+          apiVersion: zookeeper.stackable.tech/v1alpha1
+          kind: ZookeeperZnode
+          metadata:
+            name: overriding-znode
+      # The finalizer holds the object until the cleanup has run, so once it is gone the cleanup is
+      # done and the znodes below are what it left.
+      - check: "! kubectl -n {{ namespace }} get zookeeperznode overriding-znode"
+      - run:
+          program: "{{ test_dir }}/znode.sh"
+          pod: test-zk-server-default-0
+          container: zookeeper
+          args: ["{{ vars.server }}", get, "{{ vars.other_chroot }}/data/child", y]
+      - run:
+          program: "{{ test_dir }}/znode.sh"
+          pod: test-zk-server-default-0
+          container: zookeeper
+          args: ["{{ vars.server }}", exists, "/znode-{{ vars.uid }}"]
+        # `exists` only says this when ZooKeeper reports the node missing, and the control shows the
+        # connection works. jig does not render `rejected:` text, so the path cannot be in it.
+        rejected: no znode at
+        control:
+          args: ["{{ vars.server }}", exists, "{{ vars.other_chroot }}/data/child"]
+      - manifests: znode-kept-event-assert.yaml
+
+  # The control for the task above: with no override, deleting a ZookeeperZnode deletes its znode.
+  # Without it, a cleanup that deleted nothing would pass the task above.
+  - id: delete-plain-znode
+    needs: [write-other-znode-data]
+    timeout: 5m
+    vars:
+      server: {apiVersion: v1, kind: ConfigMap, name: test-znode, field: data.ZOOKEEPER_HOSTS}
+      plain_chroot: {apiVersion: v1, kind: ConfigMap, name: plain-znode, field: data.ZOOKEEPER_CHROOT}
+      other_chroot: {apiVersion: v1, kind: ConfigMap, name: other-znode, field: data.ZOOKEEPER_CHROOT}
+    steps:
+      - run:
+          program: "{{ test_dir }}/znode.sh"
+          pod: test-zk-server-default-0
+          container: zookeeper
+          args: ["{{ vars.server }}", exists, "{{ vars.plain_chroot }}"]
+      - delete:
+          apiVersion: zookeeper.stackable.tech/v1alpha1
+          kind: ZookeeperZnode
+          metadata:
+            name: plain-znode
+      - check: "! kubectl -n {{ namespace }} get zookeeperznode plain-znode"
+      - run:
+          program: "{{ test_dir }}/znode.sh"
+          pod: test-zk-server-default-0
+          container: zookeeper
+          args: ["{{ vars.server }}", exists, "{{ vars.plain_chroot }}"]
+        rejected: no znode at
+        control:
+          args: ["{{ vars.server }}", exists, "{{ vars.other_chroot }}/data/child"]

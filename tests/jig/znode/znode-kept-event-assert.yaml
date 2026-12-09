@@ -1,0 +1,12 @@
+# The operator tells the owner that it left the overridden znode in ZooKeeper.
+apiVersion: v1
+kind: Event
+metadata:
+  labels:
+    jig.stackable.tech/assertion: any
+involvedObject:
+  kind: ZookeeperZnode
+  name: overriding-znode
+type: Warning
+reason: ZnodeKept
+message: {$jig/contains: "{{ vars.other_chroot }}"}
