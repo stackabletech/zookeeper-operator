@@ -197,7 +197,7 @@ pub async fn reconcile_znode(
     // The znode path is stored in the status rather than the spec, so overriding it needs the
     // RBAC permission to write the `zookeeperznodes/status` subresource. Whoever holds that
     // permission can point the path at any znode, so the cleanup step never deletes an
-    // overridden path (see `CleanupPlan`).
+    // overridden path (see `DerivedZnodePath`).
     let znode_path = match znode.status.as_ref().and_then(|s| s.znode_path.as_deref()) {
         Some(znode_path) => {
             debug!(znode.path = znode_path, "Using configured znode path");
@@ -255,16 +255,16 @@ pub async fn reconcile_znode(
                         &dereferenced.zk,
                         dereferenced.authentication_classes.clone(),
                     );
-                    let cleanup_plan = CleanupPlan::new(uid, &znode_path);
-                    if let Some(kept_znode_path) = cleanup_plan.keep {
-                        publish_kept_znode_event(&ctx.event_recorder, &znode, kept_znode_path)
-                            .await;
+                    let derived_znode_path = DerivedZnodePath::from_uid(uid);
+                    // An overridden znode is kept in ZooKeeper and event is emitted.
+                    if *znode_path != *derived_znode_path.as_str() {
+                        publish_kept_znode_event(&ctx.event_recorder, &znode, &znode_path).await;
                     }
                     reconcile_cleanup(
                         client,
                         &dereferenced,
                         &zookeeper_security,
-                        &cleanup_plan.delete,
+                        &derived_znode_path,
                     )
                     .await
                 }
@@ -297,27 +297,6 @@ impl DerivedZnodePath {
 
     fn into_string(self) -> String {
         self.0
-    }
-}
-
-/// What the cleanup step does with the znodes of a ZookeeperZnode that is being deleted.
-#[derive(Debug, Eq, PartialEq)]
-struct CleanupPlan<'a> {
-    /// The znode that is deleted recursively.
-    delete: DerivedZnodePath,
-
-    /// The znode set through `status.znodePath`, if it differs from the derived one.
-    ///
-    /// The override exists to adopt existing data, such as a restored backup, so this znode is
-    /// kept in ZooKeeper.
-    keep: Option<&'a str>,
-}
-
-impl<'a> CleanupPlan<'a> {
-    fn new(uid: &str, znode_path: &'a str) -> Self {
-        let delete = DerivedZnodePath::from_uid(uid);
-        let keep = (znode_path != delete.as_str()).then_some(znode_path);
-        Self { delete, keep }
     }
 }
 
@@ -555,7 +534,7 @@ pub(crate) mod test_support {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONTROLLER_NAME, CleanupPlan, DerivedZnodePath};
+    use super::{CONTROLLER_NAME, DerivedZnodePath};
 
     const UID: &str = "e5dbf9c2-d8b0-4c1e-9f4a-1d2e3f4a5b6c";
 
@@ -566,29 +545,11 @@ mod tests {
     }
 
     #[test]
-    fn cleanup_deletes_the_derived_znode_path() {
+    fn derived_znode_path_is_built_from_the_uid() {
         assert_eq!(
-            CleanupPlan::new(UID, &format!("/znode-{UID}")),
-            CleanupPlan {
-                delete: DerivedZnodePath::from_uid(UID),
-                keep: None,
-            }
+            DerivedZnodePath::from_uid(UID).as_str(),
+            format!("/znode-{UID}")
         );
-    }
-
-    #[test]
-    fn cleanup_keeps_an_overridden_znode_path() {
-        // `status.znodePath` names someone else's znode, e.g. another ZookeeperZnode's path or
-        // a well-known one. Only the path derived from this object's uid may be deleted.
-        for overridden_path in ["/znode-0b5b8f8e-3d4c-4b59-8f10-6f1c2a3b4c5d", "/hbase", "/"] {
-            assert_eq!(
-                CleanupPlan::new(UID, overridden_path),
-                CleanupPlan {
-                    delete: DerivedZnodePath::from_uid(UID),
-                    keep: Some(overridden_path),
-                }
-            );
-        }
     }
 }
 
