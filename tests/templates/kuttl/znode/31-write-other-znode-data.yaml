@@ -1,0 +1,11 @@
+---
+apiVersion: kuttl.dev/v1beta1
+kind: TestStep
+commands:
+  - script: |
+      set -euo pipefail
+      OTHER_PATH=$(kubectl get zookeeperznode other-znode -n "$NAMESPACE" -o jsonpath='{.status.znodePath}')
+      bash zk_cli.sh "$NAMESPACE" create "$OTHER_PATH/data" x
+      bash zk_cli.sh "$NAMESPACE" create "$OTHER_PATH/data/child" y
+      [ "$(bash znode_state.sh "$NAMESPACE" "$OTHER_PATH/data/child")" = exists ]
+    timeout: 120

@@ -1,0 +1,9 @@
+# The operator has picked up the override: the discovery ConfigMap advertises the other znode's path.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: overriding-znode
+  labels:
+    jig.stackable.tech/assertion: match
+data:
+  ZOOKEEPER_CHROOT: "{{ vars.other_chroot }}"

@@ -27,9 +27,14 @@ All notable changes to this project will be documented in this file.
   status was discarded and the container always exited `0`, so a crashed ZooKeeper was reported to
   Kubernetes as a clean exit. A container terminated by `SIGTERM` on Pod deletion now reports
   `143`, which `kubectl` shows as `Reason: Error` ([#1116]).
+- Deleting a `ZookeeperZnode` now deletes only the ZNode derived from its metadata.uid. A ZNode set
+  through `status.znodePath` is kept and must be deleted manually.
+  Previously the `status.znodePath` ZNode was deleted, so anyone allowed to write the status subresource
+  could make the operator delete any ZNode in the ensemble ([#1118]).
 
 [#1108]: https://github.com/stackabletech/zookeeper-operator/pull/1108
 [#1116]: https://github.com/stackabletech/zookeeper-operator/pull/1116
+[#1118]: https://github.com/stackabletech/zookeeper-operator/pull/1118
 
 ## [26.11.0] - 2026-11-20
 

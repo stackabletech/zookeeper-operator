@@ -16,9 +16,15 @@ use stackable_operator::{
     constant,
     k8s_openapi::api::core::v1::ConfigMap,
     kube::{
+        Resource,
         api::ObjectMeta,
         core::{DeserializeGuard, DynamicObject, error_boundary},
-        runtime::{controller, finalizer, reflector::ObjectRef},
+        runtime::{
+            controller,
+            events::{Event, EventType, Recorder},
+            finalizer,
+            reflector::ObjectRef,
+        },
     },
     logging::controller::ReconcilerError,
     shared::time::Duration,
@@ -29,7 +35,7 @@ use stackable_operator::{
     },
 };
 use strum::{EnumDiscriminants, IntoStaticStr};
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 use crate::{
     ZOOKEEPER_OPERATOR_NAME,
@@ -51,6 +57,7 @@ constant!(pub(crate) CONTROLLER_NAME: ControllerName = ZNODE_CONTROLLER_NAME);
 pub struct Ctx {
     pub client: stackable_operator::client::Client,
     pub operator_environment: OperatorEnvironmentOptions,
+    pub event_recorder: Arc<Recorder>,
 }
 
 #[derive(Snafu, Debug, EnumDiscriminants)]
@@ -187,7 +194,10 @@ pub async fn reconcile_znode(
     // Capturing the Result here (rather than the inner value) is intentional as ZkDoesNotExist will be handled explicitly below
     let dereferenced_objects = dereference::dereference(client, znode).await;
     let mut default_status_updates: Option<v1alpha1::ZookeeperZnodeStatus> = None;
-    // Store the znode path in the status rather than the object itself, to ensure that only K8s administrators can override it
+    // The znode path is stored in the status rather than the spec, so overriding it needs the
+    // RBAC permission to write the `zookeeperznodes/status` subresource. Whoever holds that
+    // permission can point the path at any znode, so the cleanup step never deletes an
+    // overridden path (see `DerivedZnodePath`).
     let znode_path = match znode.status.as_ref().and_then(|s| s.znode_path.as_deref()) {
         Some(znode_path) => {
             debug!(znode.path = znode_path, "Using configured znode path");
@@ -196,7 +206,7 @@ pub async fn reconcile_znode(
         None => {
             // Default to the uid (managed by k8s itself) rather than the object name, to ensure that malicious users can't trick the controller
             // into letting them take over a znode owned by someone else
-            let znode_path = format!("/znode-{}", uid);
+            let znode_path = DerivedZnodePath::from_uid(uid).into_string();
             info!(
                 znode.path = znode_path,
                 "No znode path set, setting to default"
@@ -229,7 +239,7 @@ pub async fn reconcile_znode(
                             .context(ValidateClusterSnafu)?;
                     reconcile_apply(client, &validated_znode, &dereferenced, &znode_path).await
                 }
-                finalizer::Event::Cleanup(_znode) => {
+                finalizer::Event::Cleanup(znode) => {
                     let dereferenced = match dereferenced_objects {
                         Ok(d) => d,
                         Err(dereference::Error::ZkDoesNotExist { zk, .. }) => {
@@ -245,14 +255,76 @@ pub async fn reconcile_znode(
                         &dereferenced.zk,
                         dereferenced.authentication_classes.clone(),
                     );
-                    reconcile_cleanup(client, &dereferenced, &zookeeper_security, &znode_path)
-                        .await
+                    let derived_znode_path = DerivedZnodePath::from_uid(uid);
+                    // An overridden znode is kept in ZooKeeper and event is emitted.
+                    if *znode_path != *derived_znode_path.as_str() {
+                        publish_kept_znode_event(&ctx.event_recorder, &znode, &znode_path).await;
+                    }
+                    reconcile_cleanup(
+                        client,
+                        &dereferenced,
+                        &zookeeper_security,
+                        &derived_znode_path,
+                    )
+                    .await
                 }
             }
         },
     )
     .await
     .map_err(Error::extract_finalizer_err)
+}
+
+/// The znode path that the controller derives for a ZookeeperZnode from its uid.
+///
+/// Kubernetes assigns the uid, so nobody can choose it to name a znode that belongs to someone
+/// else. This is the only kind of path that [`reconcile_cleanup`] accepts, so a path taken from
+/// `status.znodePath` cannot be deleted by mistake: anyone who may write the status subresource
+/// could otherwise make the operator delete any znode in the referenced ensemble.
+///
+/// Construct it only through [`DerivedZnodePath::from_uid`], never through the tuple field.
+#[derive(Debug, Eq, PartialEq)]
+struct DerivedZnodePath(String);
+
+impl DerivedZnodePath {
+    fn from_uid(uid: &str) -> Self {
+        Self(format!("/znode-{uid}"))
+    }
+
+    fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    fn into_string(self) -> String {
+        self.0
+    }
+}
+
+/// Tells the owner of `znode` that its overridden znode is kept in ZooKeeper.
+///
+/// A failure to publish is only logged, so that it cannot block the removal of the finalizer.
+async fn publish_kept_znode_event(
+    recorder: &Recorder,
+    znode: &v1alpha1::ZookeeperZnode,
+    kept_znode_path: &str,
+) {
+    let event = Event {
+        type_: EventType::Warning,
+        reason: "ZnodeKept".to_owned(),
+        note: Some(format!(
+            "Kept the ZNode {kept_znode_path:?} in ZooKeeper, because it was set through \
+             status.znodePath. Delete it manually if it is no longer needed."
+        )),
+        action: "Cleanup".to_owned(),
+        secondary: None,
+    };
+    if let Err(error) = recorder.publish(&event, &znode.object_ref(&())).await {
+        warn!(
+            %error,
+            znode.path = kept_znode_path,
+            "Failed to publish the event about the kept ZNode"
+        );
+    }
 }
 
 async fn reconcile_apply(
@@ -295,7 +367,7 @@ async fn reconcile_cleanup(
     client: &stackable_operator::client::Client,
     dereferenced: &dereference::DereferencedObjects,
     zookeeper_security: &ZookeeperSecurity,
-    znode_path: &str,
+    znode_path: &DerivedZnodePath,
 ) -> Result<controller::Action> {
     // Clean up znode from the ZooKeeper cluster before letting Kubernetes delete the object
     znode_mgmt::ensure_znode_missing(
@@ -305,12 +377,12 @@ async fn reconcile_cleanup(
             zookeeper_security,
             &client.kubernetes_cluster_info,
         ),
-        znode_path,
+        znode_path.as_str(),
     )
     .await
     .with_context(|_| EnsureZnodeMissingSnafu {
         zk: ObjectRef::from_obj(&dereferenced.zk),
-        znode_path,
+        znode_path: znode_path.as_str(),
     })?;
     // No need to delete the ConfigMap, since that has an OwnerReference on the ZookeeperZnode object
     Ok(controller::Action::await_change())
@@ -462,12 +534,22 @@ pub(crate) mod test_support {
 
 #[cfg(test)]
 mod tests {
-    use super::CONTROLLER_NAME;
+    use super::{CONTROLLER_NAME, DerivedZnodePath};
+
+    const UID: &str = "e5dbf9c2-d8b0-4c1e-9f4a-1d2e3f4a5b6c";
 
     #[test]
     fn test_constants() {
         // Test that dereferencing the constants does not panic.
         let _ = *CONTROLLER_NAME;
+    }
+
+    #[test]
+    fn derived_znode_path_is_built_from_the_uid() {
+        assert_eq!(
+            DerivedZnodePath::from_uid(UID).as_str(),
+            format!("/znode-{UID}")
+        );
     }
 }
 

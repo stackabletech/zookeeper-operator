@@ -123,4 +123,6 @@ kubectl get zookeeperznode/test-znode -o json -n $NAMESPACE \
         | kubectl replace -f- --subresource=status
 ----
 
-NOTE: The auto-generated ZNode will still be kept, and should be cleaned up by an administrator.
+When the ZookeeperZnode is deleted, the operator deletes only the auto-generated ZNode.
+The ZNode set through `status.znodePath` is kept in ZooKeeper, and the operator emits a `ZnodeKept` event on the ZookeeperZnode.
+Delete it manually if it is no longer needed.

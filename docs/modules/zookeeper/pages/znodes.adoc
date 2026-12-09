@@ -19,6 +19,7 @@ Also, if the resource in Kubernetes is deleted, so is the data in ZooKeeper.
 
 CAUTION: The operator automatically deletes the ZNode from the ZooKeeper cluster if the Kubernetes ZookeeperZnode object is deleted.
 Recreating the ZookeeperZnode object will not restore access to the data.
+The ZNode set through `status.znodePath` is kept in ZooKeeper and must be deleted manually.
 
 Here is an example of a ZookeeperZnode:
 

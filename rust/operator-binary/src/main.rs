@@ -254,6 +254,7 @@ async fn main() -> anyhow::Result<()> {
                     Arc::new(znode_controller::Ctx {
                         client: client.clone(),
                         operator_environment,
+                        event_recorder: znode_event_recorder.clone(),
                     }),
                 )
                 // We can let the reporting happen in the background
