@@ -19,13 +19,13 @@ All notable changes to this project will be documented in this file.
 
 - Fresh clusters created with `clusterOperation.reconciliationPaused` set to `true` no longer put
   the operator into an endless reconciliation loop ([#1116]).
-- The Zookeeper and metrics containers now reports the exit status of the running process.
+- The Zookeeper container now reports the exit status of the running process.
   Previously, the status was discarded and the container always exited `0`,
   so a crashed Zookeeper was reported to Kubernetes as a clean exit ([#1116]).
 - An `ZookeeperCluster` with a non-ASCII `spec.image.productVersion` or custom image tag no longer
   crashes the operator. Resolving the product image panicked when it truncated the version label
   at a byte inside a multi-byte character, which put the operator into `CrashLoopBackOff` and
-  stopped the reconciliation of every Airflow cluster until the object was deleted. The object
+  stopped the reconciliation of every ZooKeeper cluster until the object was deleted. The object
   is now rejected with a reconciliation error ([#1116]).
 - Deleting a `ZookeeperZnode` now deletes only the ZNode derived from its metadata.uid. A ZNode set
   through `status.znodePath` is kept and must be deleted manually.
