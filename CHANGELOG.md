@@ -11,22 +11,22 @@ All notable changes to this project will be documented in this file.
 ### Changed
 
 - Bump `stackable-operator` to 0.123.0 ([#1116]).
+- Bump `stackable-operator` to 0.124.0 ([#1121]).
+- All containers the operator creates now set `allowPrivilegeEscalation: false` and drop all
+  capabilities, so product Pods meet the `restricted` Pod Security Standard ([#1121]).
 
 ### Fixed
 
 - Fresh clusters created with `clusterOperation.reconciliationPaused` set to `true` no longer put
-  the operator into an endless reconciliation loop. While reconciliation is paused, the apply step
-  fetched the resources it would have applied, which failed on a cluster where nothing is deployed
-  yet ([#1116]).
-- A `ZookeeperCluster` with a non-ASCII `spec.image.productVersion` or custom image tag no longer
+  the operator into an endless reconciliation loop ([#1116]).
+- The Zookeeper container now reports the exit status of the running process.
+  Previously, the status was discarded and the container always exited `0`,
+  so a crashed Zookeeper was reported to Kubernetes as a clean exit ([#1116]).
+- An `ZookeeperCluster` with a non-ASCII `spec.image.productVersion` or custom image tag no longer
   crashes the operator. Resolving the product image panicked when it truncated the version label
   at a byte inside a multi-byte character, which put the operator into `CrashLoopBackOff` and
   stopped the reconciliation of every ZooKeeper cluster until the object was deleted. The object
   is now rejected with a reconciliation error ([#1116]).
-- The ZooKeeper container now reports the exit status of the ZooKeeper process. Previously the
-  status was discarded and the container always exited `0`, so a crashed ZooKeeper was reported to
-  Kubernetes as a clean exit. A container terminated by `SIGTERM` on Pod deletion now reports
-  `143`, which `kubectl` shows as `Reason: Error` ([#1116]).
 - Deleting a `ZookeeperZnode` now deletes only the ZNode derived from its metadata.uid. A ZNode set
   through `status.znodePath` is kept and must be deleted manually.
   Previously the `status.znodePath` ZNode was deleted, so anyone allowed to write the status subresource
@@ -35,6 +35,7 @@ All notable changes to this project will be documented in this file.
 [#1108]: https://github.com/stackabletech/zookeeper-operator/pull/1108
 [#1116]: https://github.com/stackabletech/zookeeper-operator/pull/1116
 [#1118]: https://github.com/stackabletech/zookeeper-operator/pull/1118
+[#1121]: https://github.com/stackabletech/zookeeper-operator/pull/1121
 
 ## [26.11.0] - 2026-11-20
 
