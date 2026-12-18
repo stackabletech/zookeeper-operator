@@ -17,6 +17,10 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- Forbid scaling from a single server, for example from `replicas: 1` to `replicas: 3`.
+  This operation can result in a split-brain situations which in turn can lead to data loss.
+  A single server cannot be grown with the static list of servers, so create a new cluster with
+  the intended number of replicas instead ([#1125]).
 - Fresh clusters created with `clusterOperation.reconciliationPaused` set to `true` no longer put
   the operator into an endless reconciliation loop ([#1116]).
 - The Zookeeper container now reports the exit status of the running process.
@@ -36,6 +40,7 @@ All notable changes to this project will be documented in this file.
 [#1116]: https://github.com/stackabletech/zookeeper-operator/pull/1116
 [#1118]: https://github.com/stackabletech/zookeeper-operator/pull/1118
 [#1121]: https://github.com/stackabletech/zookeeper-operator/pull/1121
+[#1125]: https://github.com/stackabletech/zookeeper-operator/pull/1125
 
 ## [26.7.1] - 2026-12-16
 

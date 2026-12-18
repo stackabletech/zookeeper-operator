@@ -1,0 +1,11 @@
+# Withdraws the request, and changes the grace period in the same patch. A refused reconciliation
+# applies nothing at all, not even changes unrelated to the number of servers, so the new grace
+# period reaching the Pod template shows that the operator reconciles the cluster again.
+---
+apiVersion: kuttl.dev/v1beta1
+kind: TestStep
+commands:
+  - script: |
+      kubectl patch zookeepercluster test-zk -n "$NAMESPACE" --type merge \
+        -p '{"spec":{"servers":{"config":{"gracefulShutdownTimeout":"3m"},"roleGroups":{"default":{"replicas":1}}}}}'
+    timeout: 60

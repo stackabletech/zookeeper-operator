@@ -1,0 +1,12 @@
+# Written while the cluster is one server and read back after the refusal and after the operator
+# works again. Only the data shows that the single server was left alone: a server that had been
+# replaced and had come back empty would satisfy the assertions on the StatefulSet.
+---
+apiVersion: kuttl.dev/v1beta1
+kind: TestStep
+commands:
+  - script: |
+      set -euo pipefail
+      bash zk_cli.sh "$NAMESPACE" create /scale-probe written-on-one-server
+      [ "$(bash znode_state.sh "$NAMESPACE" /scale-probe)" = exists ]
+    timeout: 120

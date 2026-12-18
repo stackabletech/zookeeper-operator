@@ -1,0 +1,28 @@
+# Nothing happened to the single server: the StatefulSet still asks for one replica, no second Pod
+# exists, and Pod 0 is the one that held the data before the request, not a replacement of it.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-zk-server-default
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  replicas: 1
+status:
+  readyReplicas: 1
+  replicas: 1
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: test-zk-server-default-0
+  uid: "{{ vars.pod_uid }}"
+  labels:
+    jig.stackable.tech/assertion: match
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: test-zk-server-default-1
+  labels:
+    jig.stackable.tech/assertion: absent
