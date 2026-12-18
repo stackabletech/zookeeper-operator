@@ -33,7 +33,10 @@ use strum::{EnumDiscriminants, IntoStaticStr};
 use crate::{
     ObjectRef, ZOOKEEPER_OPERATOR_NAME,
     crd::v1alpha1,
-    zk_controller::{apply::Applier, update_status::update_status},
+    zk_controller::{
+        apply::Applier,
+        update_status::{update_status, update_status_after_error},
+    },
 };
 
 pub(crate) mod apply;
@@ -133,36 +136,53 @@ pub async fn reconcile_zk(
         return Ok(controller::Action::await_change());
     }
 
-    let zk =
-        zk.0.as_ref()
-            .map_err(error_boundary::InvalidObject::clone)
-            .context(InvalidZookeeperClusterSnafu)?;
     let client = &ctx.client;
 
-    // dereference (client required)
-    let dereferenced_objects = dereference::dereference(client, zk)
+    // The steps which can fail are run in a block, so that `?` leaves only the block and the
+    // status is still updated afterwards.
+    let result: Result<(&v1alpha1::ZookeeperCluster, KubernetesResources<Applied>)> = async {
+        let zk =
+            zk.0.as_ref()
+                .map_err(error_boundary::InvalidObject::clone)
+                .context(InvalidZookeeperClusterSnafu)?;
+
+        // dereference (client required)
+        let dereferenced_objects = dereference::dereference(client, zk)
+            .await
+            .context(DereferenceSnafu)?;
+
+        // validate (no client required)
+        let validated_cluster =
+            validate::validate(zk, &dereferenced_objects, &ctx.operator_environment)
+                .context(ValidateClusterSnafu)?;
+
+        // build (no client required)
+        let resources = build::build(&validated_cluster, &client.kubernetes_cluster_info)
+            .context(BuildResourcesSnafu)?;
+
+        // apply (client required)
+        let applied = Applier::new(
+            client,
+            &validated_cluster,
+            ClusterResourceApplyStrategy::from(&validated_cluster.cluster_operation),
+            &validated_cluster.object_overrides,
+        )
+        .apply(resources)
         .await
-        .context(DereferenceSnafu)?;
+        .context(ApplyResourcesSnafu)?;
 
-    // validate (no client required)
-    let validated_cluster =
-        validate::validate(zk, &dereferenced_objects, &ctx.operator_environment)
-            .context(ValidateClusterSnafu)?;
+        Ok((zk, applied))
+    }
+    .await;
 
-    // build (no client required)
-    let resources = build::build(&validated_cluster, &client.kubernetes_cluster_info)
-        .context(BuildResourcesSnafu)?;
-
-    // apply (client required)
-    let applied = Applier::new(
-        client,
-        &validated_cluster,
-        ClusterResourceApplyStrategy::from(&validated_cluster.cluster_operation),
-        &validated_cluster.object_overrides,
-    )
-    .apply(resources)
-    .await
-    .context(ApplyResourcesSnafu)?;
+    let (zk, applied) = match result {
+        Ok(reconciled) => reconciled,
+        Err(error) => {
+            // update_status (client required)
+            update_status_after_error(client, &zk).await;
+            return Err(error);
+        }
+    };
 
     // update_status (client required)
     update_status(client, zk, &applied)
