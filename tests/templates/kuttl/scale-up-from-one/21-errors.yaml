@@ -1,0 +1,6 @@
+# No second server was started.
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: test-zk-server-default-1

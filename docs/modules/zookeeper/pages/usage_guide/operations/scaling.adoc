@@ -1,0 +1,22 @@
+= Scaling
+:description: Scaling an Apache ZooKeeper cluster with the Stackable operator, including why a single-server ensemble cannot be grown.
+
+The number of ZooKeeper servers is set with `replicas` on the role groups of the `servers` role.
+All role groups of a ZookeeperCluster form one ensemble, so the total of their replicas is the size of the ensemble.
+
+== A single server cannot be grown
+
+The operator refuses to grow an ensemble that consists of a single server.
+A change that raises the total number of servers above one, for example `replicas: 1` to `replicas: 3` or an additional role group, is not applied.
+The operator reports the error as an event on the ZookeeperCluster and does not apply any other change of the cluster until the replicas are set back.
+
+The servers of an ensemble are listed statically in the configuration, and a server that was started with a list of one entry runs standalone.
+A standalone server does not take part in elections and cannot join other servers.
+When more servers are added, they can form a quorum among themselves on empty data directories while the existing server keeps serving its old data.
+The existing server is replaced last, joins the new ensemble as a follower and takes over its empty data, so all data written before is lost.
+
+Choose the number of servers when you create the cluster.
+To run more than one server for data that is in a single-server cluster, create a new ZookeeperCluster with the intended number of replicas and move the data to it.
+
+NOTE: An unset `replicas` counts as one server.
+The check does not look at changes of the replica count that happen outside the operator, such as those of a HorizontalPodAutoscaler.

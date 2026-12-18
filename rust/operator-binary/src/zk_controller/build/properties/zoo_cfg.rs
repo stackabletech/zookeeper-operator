@@ -10,7 +10,7 @@ use crate::{
         ZOOKEEPER_ELECTION_PORT, ZOOKEEPER_LEADER_PORT, ZookeeperPodRef, ZookeeperRole,
         security::ZookeeperSecurity, v1alpha1::ZookeeperConfig,
     },
-    zk_controller::validate::{ValidatedCluster, ZookeeperRoleGroupConfig},
+    zk_controller::validate::{ValidatedCluster, ZookeeperRoleGroupConfig, server_count},
 };
 
 const ADMIN_SERVER_PORT_KEY: &str = "admin.serverPort";
@@ -50,9 +50,7 @@ pub(crate) fn server_addresses(
         let resource_names = cluster.role_group_resource_names(rg_name);
         let headless_service_name = resource_names.headless_service_name();
         let stateful_set_name = resource_names.stateful_set_name().to_string();
-        // An unset replica count (HPA-managed) predicts a single-server quorum entry, matching
-        // the historical default.
-        for i in 0..rg_config.replicas.unwrap_or(1) {
+        for i in 0..server_count(rg_config) {
             let pod_ref = ZookeeperPodRef {
                 namespace: cluster.namespace.clone(),
                 role_group_headless_service_name: headless_service_name.clone(),

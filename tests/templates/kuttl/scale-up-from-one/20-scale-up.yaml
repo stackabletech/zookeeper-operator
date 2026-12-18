@@ -1,0 +1,9 @@
+# Asks for three servers where there is one.
+---
+apiVersion: kuttl.dev/v1beta1
+kind: TestStep
+commands:
+  - script: |
+      kubectl patch zookeepercluster test-zk -n "$NAMESPACE" --type merge \
+        -p '{"spec":{"servers":{"roleGroups":{"default":{"replicas":3}}}}}'
+    timeout: 60

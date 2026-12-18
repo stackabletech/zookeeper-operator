@@ -45,6 +45,10 @@ tests:
     dimensions:
       - zookeeper-latest
       - openshift
+  - name: scale-up-from-one
+    dimensions:
+      - zookeeper-latest
+      - openshift
 suites:
   - name: nightly
     patch:

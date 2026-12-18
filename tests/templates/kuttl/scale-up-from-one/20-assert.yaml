@@ -1,0 +1,14 @@
+# The operator tells the owner that it did not grow the ensemble, and why.
+---
+apiVersion: kuttl.dev/v1beta1
+kind: TestAssert
+timeout: 300
+---
+apiVersion: v1
+kind: Event
+involvedObject:
+  kind: ZookeeperCluster
+  name: test-zk
+type: Warning
+reason: ValidateCluster
+message: "failed to validate cluster: refusing to grow the ensemble from 1 server to 3 servers, because this can lose all data; keep the total of all role group replicas at 1"

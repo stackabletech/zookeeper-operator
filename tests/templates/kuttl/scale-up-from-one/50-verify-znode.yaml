@@ -1,0 +1,10 @@
+# The Pod was replaced for the new grace period, so this reads from a server that started from the
+# volume alone.
+---
+apiVersion: kuttl.dev/v1beta1
+kind: TestStep
+commands:
+  - script: |
+      set -euo pipefail
+      bash zk_cli.sh "$NAMESPACE" get /scale-probe | grep -qx written-on-one-server
+    timeout: 120

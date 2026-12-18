@@ -63,6 +63,12 @@ pub enum Error {
     #[snafu(display("failed to validate authentication classes"))]
     InvalidAuthenticationClassConfiguration { source: authentication::Error },
 
+    #[snafu(display(
+        "refusing to grow the ensemble from 1 server to {desired_server_count} servers, because \
+         this can lose all data; keep the total of all role group replicas at 1"
+    ))]
+    ScaleUpFromSingleServer { desired_server_count: usize },
+
     #[snafu(display("failed to parse role group name {role_group:?}"))]
     ParseRoleGroupName {
         source: stackable_operator::v2::macros::attributed_string_type::Error,
@@ -120,6 +126,14 @@ type Result<T, E = Error> = std::result::Result<T, E>;
 
 pub type ZookeeperRoleGroupConfig =
     RoleGroupConfig<ValidatedZookeeperConfig, JavaCommonConfig, ZookeeperConfigOverrides>;
+
+/// The number of quorum members (`server.<myid>` entries) that a role group contributes.
+///
+/// An unset replica count (HPA-managed) predicts a single server, matching the historical
+/// default.
+pub(crate) fn server_count(role_group_config: &ZookeeperRoleGroupConfig) -> u16 {
+    role_group_config.replicas.unwrap_or(1)
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ValidatedZookeeperConfig {
@@ -437,6 +451,11 @@ pub fn validate(
     }
     let role_group_configs = BTreeMap::from([(zk_role, groups)]);
 
+    validate_server_count(
+        dereferenced_objects.existing_server_count,
+        role_group_configs.values().flatten().map(|(_, rg)| rg),
+    )?;
+
     let product_version =
         ProductVersion::from_str(&image.app_version_label_value).with_context(|_| {
             ParseProductVersionSnafu {
@@ -500,6 +519,32 @@ pub fn validate(
     ))
 }
 
+/// Rejects growing the ensemble from a single server.
+///
+/// The quorum members are a static list in `zoo.cfg`. A server that was started with a single
+/// entry runs in standalone mode: it listens on no election port and cannot join other servers.
+/// Starting more servers with the larger list makes them form a quorum among themselves on empty
+/// data directories, while the existing server is replaced last and then takes over their empty
+/// data. Until the ensemble can be extended safely, the only supported size change from a single
+/// server is none.
+fn validate_server_count<'a>(
+    existing_server_count: Option<usize>,
+    role_group_configs: impl Iterator<Item = &'a ZookeeperRoleGroupConfig>,
+) -> Result<()> {
+    let desired_server_count: usize = role_group_configs
+        .map(|role_group_config| usize::from(server_count(role_group_config)))
+        .sum();
+
+    if existing_server_count == Some(1) && desired_server_count > 1 {
+        return ScaleUpFromSingleServerSnafu {
+            desired_server_count,
+        }
+        .fail();
+    }
+
+    Ok(())
+}
+
 /// Merges and validates one role group into a [`ZookeeperRoleGroupConfig`].
 fn validate_role_group_config(
     role_group_name: &str,
@@ -554,7 +599,8 @@ mod tests {
         listener_addresses::test_support::{ingress_address, role_listener},
         zk_controller::test_support::{
             CLUSTER_UID, app_version_label, minimal_zk, try_validate,
-            try_validate_with_role_listener, validated_cluster,
+            try_validate_with_existing_server_count, try_validate_with_role_listener,
+            validated_cluster,
         },
     };
 
@@ -954,6 +1000,110 @@ mod tests {
                 r#"invalid containerdebug config for role group "default""#,
                 "the containerdebug interval must not be zero",
             ]
+        );
+    }
+
+    /// A cluster with the given role groups, e.g. `[("default", Some(3))]`.
+    fn zk_with_role_groups(role_groups: &[(&str, Option<u16>)]) -> v1alpha1::ZookeeperCluster {
+        let role_groups: String = role_groups
+            .iter()
+            .map(|(name, replicas)| match replicas {
+                Some(replicas) => format!("      {name}:\n        replicas: {replicas}\n"),
+                None => format!("      {name}: {{}}\n"),
+            })
+            .collect();
+        minimal_zk(&format!(
+            "apiVersion: zookeeper.stackable.tech/v1alpha1\n\
+             kind: ZookeeperCluster\n\
+             metadata:\n  name: test-zk\n\
+             spec:\n  image:\n    productVersion: \"3.9.6\"\n\
+             \x20 servers:\n    roleGroups:\n{role_groups}"
+        ))
+    }
+
+    #[test]
+    fn growing_a_single_server_ensemble_is_rejected() {
+        let zk = zk_with_role_groups(&[("default", Some(3))]);
+
+        assert!(matches!(
+            try_validate_with_existing_server_count(&zk, Some(1)),
+            Err(Error::ScaleUpFromSingleServer {
+                desired_server_count: 3
+            })
+        ));
+    }
+
+    #[test]
+    fn growing_a_single_server_ensemble_to_two_servers_is_rejected() {
+        let zk = zk_with_role_groups(&[("default", Some(2))]);
+
+        assert!(matches!(
+            try_validate_with_existing_server_count(&zk, Some(1)),
+            Err(Error::ScaleUpFromSingleServer {
+                desired_server_count: 2
+            })
+        ));
+    }
+
+    #[test]
+    fn adding_a_role_group_to_a_single_server_ensemble_is_rejected() {
+        // All role groups form one ensemble, so a second role group grows it as well.
+        let zk = zk_with_role_groups(&[("default", Some(1)), ("additional", Some(2))]);
+
+        assert!(matches!(
+            try_validate_with_existing_server_count(&zk, Some(1)),
+            Err(Error::ScaleUpFromSingleServer {
+                desired_server_count: 3
+            })
+        ));
+    }
+
+    #[test]
+    fn keeping_a_single_server_ensemble_is_accepted() {
+        let zk = zk_with_role_groups(&[("default", Some(1))]);
+
+        assert!(try_validate_with_existing_server_count(&zk, Some(1)).is_ok());
+    }
+
+    #[test]
+    fn unset_replicas_count_as_a_single_server() {
+        let zk = zk_with_role_groups(&[("default", None)]);
+
+        assert!(try_validate_with_existing_server_count(&zk, Some(1)).is_ok());
+    }
+
+    #[test]
+    fn creating_a_cluster_with_several_servers_is_accepted() {
+        let zk = zk_with_role_groups(&[("default", Some(3))]);
+
+        assert!(try_validate_with_existing_server_count(&zk, None).is_ok());
+    }
+
+    #[test]
+    fn growing_a_multi_server_ensemble_is_accepted() {
+        let zk = zk_with_role_groups(&[("default", Some(5))]);
+
+        assert!(try_validate_with_existing_server_count(&zk, Some(3)).is_ok());
+    }
+
+    #[test]
+    fn shrinking_to_a_single_server_is_accepted() {
+        let zk = zk_with_role_groups(&[("default", Some(1))]);
+
+        assert!(try_validate_with_existing_server_count(&zk, Some(3)).is_ok());
+    }
+
+    /// The integration tests assert on this text in the event that the operator publishes.
+    #[test]
+    fn scale_up_from_single_server_error_message() {
+        let error = Error::ScaleUpFromSingleServer {
+            desired_server_count: 3,
+        };
+
+        assert_eq!(
+            error.to_string(),
+            "refusing to grow the ensemble from 1 server to 3 servers, because this can lose all \
+             data; keep the total of all role group replicas at 1"
         );
     }
 }
