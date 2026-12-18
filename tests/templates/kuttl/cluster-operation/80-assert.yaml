@@ -1,0 +1,28 @@
+---
+# The status must show that the spec is applied once it can be reconciled again.
+apiVersion: kuttl.dev/v1beta1
+kind: TestAssert
+metadata:
+  name: fix-reconciliation
+timeout: 600
+resourceRefs:
+  - apiVersion: zookeeper.stackable.tech/v1alpha1
+    kind: ZookeeperCluster
+    name: test-zk
+    ref: zk
+assertAll:
+  - celExpr: zk.status.observedGeneration == zk.metadata.generation
+  - celExpr: zk.status.reconciledByOperatorVersion != ""
+---
+apiVersion: zookeeper.stackable.tech/v1alpha1
+kind: ZookeeperCluster
+metadata:
+  name: test-zk
+status:
+  conditions:
+    - type: Available
+      status: "True"
+    - type: ReconciliationPaused
+      status: "False"
+    - type: Stopped
+      status: "False"
