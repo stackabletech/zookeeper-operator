@@ -89,6 +89,7 @@ def check_admin_server_closed(hosts):
         )
         sys.exit(-1)
 
+
 def check_serving(hosts):
     """Assert that every server answers on its client port as a member of the ensemble."""
     for host in hosts:
