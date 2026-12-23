@@ -13,8 +13,11 @@ use crate::{
     zk_controller::validate::{ValidatedCluster, ZookeeperRoleGroupConfig},
 };
 
-const ADMIN_SERVER_PORT_KEY: &str = "admin.serverPort";
-const DEFAULT_ADMIN_SERVER_PORT: &str = "8080";
+/// The AdminServer serves administrative commands over plain HTTP on all addresses. It's not used in
+/// Stackable Data Platform, so it is disabled. `configOverrides` can enable it again, with
+/// `admin.serverAddress=127.0.0.1` to keep it local to the Pod.
+const ADMIN_ENABLE_SERVER_KEY: &str = "admin.enableServer";
+const ADMIN_ENABLE_SERVER: &str = "false";
 const METRICS_PROVIDER_CLASS_NAME_KEY: &str = "metricsProvider.className";
 const PROMETHEUS_METRICS_PROVIDER: &str =
     "org.apache.zookeeper.metrics.prometheus.PrometheusMetricsProvider";
@@ -92,8 +95,8 @@ fn build_base(
     // 1. Operator-injected defaults (former properties.yaml recommended/default
     //    values and the `Configuration::compute_files` output).
     zoo_cfg.insert(
-        ADMIN_SERVER_PORT_KEY.to_string(),
-        DEFAULT_ADMIN_SERVER_PORT.to_string(),
+        ADMIN_ENABLE_SERVER_KEY.to_string(),
+        ADMIN_ENABLE_SERVER.to_string(),
     );
     zoo_cfg.insert(
         ZookeeperSecurity::CLIENT_PORT_NAME.to_string(),

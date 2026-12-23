@@ -403,7 +403,7 @@ mod tests {
 
         let zoo_cfg = cm.get("zoo.cfg").unwrap();
         for expected in [
-            "admin.serverPort=8080",
+            "admin.enableServer=false",
             // new_for_tests() enables server TLS, so the secure client port is used.
             "clientPort=2282",
             "dataDir=/stackable/data",
