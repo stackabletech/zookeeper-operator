@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import socket
 import sys
 import time
 
@@ -30,31 +31,62 @@ def try_get(url):
     sys.exit(-1)
 
 
-def check_ruok(hosts):
-    cmd_ruok = "ruok"
+# ZooKeeper listens for clients on 2282 with TLS, where it also accepts plaintext connections
+# (`client.portUnification`, as the operator's readiness probe uses it), and on 2181 without TLS.
+CLIENT_PORTS = [2282, 2181]
+ADMIN_SERVER_PORT = 8080
 
-    for host in hosts:
-        url = host + ":8080/commands/" + cmd_ruok
-        response = try_get(url).json()
 
-        if (
-            "command" in response
-            and response["command"] == cmd_ruok
-            and "error" in response
-            and response["error"] is None
-        ):
-            continue
-        else:
-            print(
-                "Error["
-                + cmd_ruok
-                + "] for ["
-                + url
-                + "]: received "
-                + str(response)
-                + " - expected {'command': 'ruok', 'error': None} "
-            )
+def fqdn(host):
+    return host.replace("http://", "", 1)
+
+
+def srvr_mode(host):
+    """The mode the server reports to the `srvr` four-letter command on its client port."""
+    for port in CLIENT_PORTS:
+        for retry_count in range(3):
+            try:
+                with socket.create_connection((fqdn(host), port), timeout=5) as sock:
+                    sock.sendall(b"srvr")
+                    response = b""
+                    chunk = sock.recv(4096)
+                    while chunk:
+                        response += chunk
+                        chunk = sock.recv(4096)
+            except ConnectionRefusedError:
+                # Nothing listens on this port, try the next one.
+                break
+            except OSError as err:
+                print_request_error_and_sleep("Error: ", err, retry_count)
+                continue
+            for line in response.decode().splitlines():
+                if line.startswith("Mode: "):
+                    return line[len("Mode: ") :]
+            print("Error for [" + fqdn(host) + "]: no Mode in " + repr(response))
             sys.exit(-1)
+    print("Error for [" + fqdn(host) + "]: no client port answered srvr")
+    sys.exit(-1)
+
+
+def check_admin_server_closed(hosts):
+    """Assert that nothing listens on the AdminServer port, which the operator disables.
+
+    Runs after a check on the client port, so the servers are known to be reachable and a
+    refused connection is their answer, not a network problem. Any other error fails the test.
+    """
+    for host in hosts:
+        try:
+            socket.create_connection((fqdn(host), ADMIN_SERVER_PORT), timeout=5).close()
+        except ConnectionRefusedError:
+            continue
+        print(
+            "Error for ["
+            + fqdn(host)
+            + ":"
+            + str(ADMIN_SERVER_PORT)
+            + "]: the AdminServer accepts connections"
+        )
+        sys.exit(-1)
 
 
 def metric_value(text, name):
@@ -113,25 +145,14 @@ def check_monitoring(hosts):
 def check_quorum(hosts):
     """Assert the servers formed one ensemble: exactly one leader and the rest followers.
 
-    `ruok` answers the same way whether a server is in a quorum or came up
-    standalone, so without this the suite passes on three servers that never found each other,
+    A server answers on its client port whether it is in a quorum or came up standalone, so
+    without this the suite passes on three servers that never found each other,
     which is also what makes it a test of `myidOffset`, since colliding myids are one way the
     ensemble fails to form.
     """
     states = {}
     for host in hosts:
-        url = host + ":8080/commands/stat"
-        response = try_get(url).json()
-        state = response.get("server_stats", {}).get("server_state")
-        if state is None:
-            print(
-                "Error for ["
-                + url
-                + "]: no server_stats.server_state in "
-                + str(response)
-            )
-            sys.exit(-1)
-        states[host] = state
+        states[host] = srvr_mode(host)
 
     leaders = [host for host, state in states.items() if state == "leader"]
     followers = [host for host, state in states.items() if state == "follower"]
@@ -163,8 +184,8 @@ if __name__ == "__main__":
 
     hosts = [host_primary_0, host_primary_1, host_secondary]
 
-    check_ruok(hosts)
     check_quorum(hosts)
+    check_admin_server_closed(hosts)
     check_monitoring(hosts)
 
     print("Test successful!")

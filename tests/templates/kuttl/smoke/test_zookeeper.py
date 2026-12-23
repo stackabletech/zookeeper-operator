@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import requests
+import socket
 import time
 import sys
 
@@ -31,31 +32,76 @@ def try_get(url):
     exit(-1)
 
 
-def check_ruok(hosts):
-    cmd_ruok = "ruok"
+# ZooKeeper listens for clients on 2282 with TLS, where it also accepts plaintext connections
+# (`client.portUnification`, as the operator's readiness probe uses it), and on 2181 without TLS.
+CLIENT_PORTS = [2282, 2181]
+ADMIN_SERVER_PORT = 8080
 
+
+def fqdn(host):
+    return host.replace("http://", "", 1)
+
+
+def srvr_mode(host):
+    """The mode the server reports to the `srvr` four-letter command on its client port."""
+    for port in CLIENT_PORTS:
+        for retry_count in range(3):
+            try:
+                with socket.create_connection((fqdn(host), port), timeout=5) as sock:
+                    sock.sendall(b"srvr")
+                    response = b""
+                    chunk = sock.recv(4096)
+                    while chunk:
+                        response += chunk
+                        chunk = sock.recv(4096)
+            except ConnectionRefusedError:
+                # Nothing listens on this port, try the next one.
+                break
+            except OSError as err:
+                print_request_error_and_sleep("Error: ", err, retry_count)
+                continue
+            for line in response.decode().splitlines():
+                if line.startswith("Mode: "):
+                    return line[len("Mode: ") :]
+            print("Error for [" + fqdn(host) + "]: no Mode in " + repr(response))
+            sys.exit(-1)
+    print("Error for [" + fqdn(host) + "]: no client port answered srvr")
+    sys.exit(-1)
+
+
+def check_admin_server_closed(hosts):
+    """Assert that nothing listens on the AdminServer port, which the operator disables.
+
+    Runs after a check on the client port, so the servers are known to be reachable and a
+    refused connection is their answer, not a network problem. Any other error fails the test.
+    """
     for host in hosts:
-        url = host + ":8080/commands/" + cmd_ruok
-        response = try_get(url).json()
-
-        if (
-            "command" in response
-            and response["command"] == cmd_ruok
-            and "error" in response
-            and response["error"] is None
-        ):
+        try:
+            socket.create_connection((fqdn(host), ADMIN_SERVER_PORT), timeout=5).close()
+        except ConnectionRefusedError:
             continue
-        else:
+        print(
+            "Error for ["
+            + fqdn(host)
+            + ":"
+            + str(ADMIN_SERVER_PORT)
+            + "]: the AdminServer accepts connections"
+        )
+        sys.exit(-1)
+
+def check_serving(hosts):
+    """Assert that every server answers on its client port as a member of the ensemble."""
+    for host in hosts:
+        mode = srvr_mode(host)
+        if mode not in ("leader", "follower"):
             print(
-                "Error["
-                + cmd_ruok
-                + "] for ["
-                + url
-                + "]: received "
-                + str(response)
-                + " - expected {'command': 'ruok', 'error': None} "
+                "Error for ["
+                + fqdn(host)
+                + "]: mode is "
+                + mode
+                + ", expected leader or follower"
             )
-            exit(-1)
+            sys.exit(-1)
 
 
 def check_monitoring(hosts):
@@ -99,7 +145,8 @@ if __name__ == "__main__":
 
     hosts = [host_primary_0, host_primary_1, host_secondary]
 
-    check_ruok(hosts)
+    check_serving(hosts)
+    check_admin_server_closed(hosts)
     check_monitoring(hosts)
 
     print("Test successful!")
