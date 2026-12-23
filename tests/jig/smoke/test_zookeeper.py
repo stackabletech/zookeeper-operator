@@ -41,52 +41,37 @@ def fqdn(host):
     return host.replace("http://", "", 1)
 
 
-def srvr_mode(host):
-    """The mode the server reports to the `srvr` four-letter command on its client port."""
-    for port in CLIENT_PORTS:
-        for retry_count in range(3):
-            try:
-                with socket.create_connection((fqdn(host), port), timeout=5) as sock:
-                    sock.sendall(b"srvr")
-                    response = b""
-                    chunk = sock.recv(4096)
-                    while chunk:
-                        response += chunk
-                        chunk = sock.recv(4096)
-            except ConnectionRefusedError:
-                # Nothing listens on this port, try the next one.
-                break
-            except OSError as err:
-                print_request_error_and_sleep("Error: ", err, retry_count)
-                continue
-            for line in response.decode().splitlines():
-                if line.startswith("Mode: "):
-                    return line[len("Mode: ") :]
-            print("Error for [" + fqdn(host) + "]: no Mode in " + repr(response))
-            sys.exit(-1)
-    print("Error for [" + fqdn(host) + "]: no client port answered srvr")
-    sys.exit(-1)
-
-
 def check_admin_server_closed(hosts):
     """Assert that nothing listens on the AdminServer port, which the operator disables.
 
-    Runs after a check on the client port, so the servers are known to be reachable and a
-    refused connection is their answer, not a network problem. Any other error fails the test.
+    Runs after a check that reached the servers, so a refused connection is their answer.
+    Any other error fails the test.
     """
     for host in hosts:
         try:
             socket.create_connection((fqdn(host), ADMIN_SERVER_PORT), timeout=5).close()
         except ConnectionRefusedError:
             continue
-        print(
-            "Error for ["
-            + fqdn(host)
-            + ":"
-            + str(ADMIN_SERVER_PORT)
-            + "]: the AdminServer accepts connections"
-        )
+        print("Error for [" + fqdn(host) + "]: the AdminServer accepts connections")
         sys.exit(-1)
+
+
+def srvr_mode(host):
+    """The mode the server reports to the `srvr` four-letter command on its client port."""
+    for port in CLIENT_PORTS:
+        try:
+            with socket.create_connection((fqdn(host), port), timeout=5) as sock:
+                sock.sendall(b"srvr")
+                response = sock.makefile("rb").read().decode()
+        except ConnectionRefusedError:
+            continue
+        for line in response.splitlines():
+            if line.startswith("Mode: "):
+                return line[len("Mode: ") :]
+        print("Error for [" + fqdn(host) + "]: no Mode in " + repr(response))
+        sys.exit(-1)
+    print("Error for [" + fqdn(host) + "]: no client port answered srvr")
+    sys.exit(-1)
 
 
 def metric_value(text, name):

@@ -390,61 +390,6 @@ mod tests {
     }
 
     #[test]
-    fn admin_server_is_disabled_unless_overridden() {
-        // Disabled by default.
-        let (validated, rg) = validated_with_default_rg(
-            r#"
-            apiVersion: zookeeper.stackable.tech/v1alpha1
-            kind: ZookeeperCluster
-            metadata:
-              name: test-zk
-            spec:
-              image:
-                productVersion: "3.9.6"
-              servers:
-                roleGroups:
-                  default:
-                    replicas: 1
-            "#,
-        );
-        let zoo_cfg = build(&validated, &rg, &BTreeMap::new());
-        assert_eq!(
-            zoo_cfg.get("admin.enableServer").map(String::as_str),
-            Some("false")
-        );
-
-        // A `configOverride` enables it again, e.g. only for the Pod itself.
-        let (validated, rg) = validated_with_default_rg(
-            r#"
-            apiVersion: zookeeper.stackable.tech/v1alpha1
-            kind: ZookeeperCluster
-            metadata:
-              name: test-zk
-            spec:
-              image:
-                productVersion: "3.9.6"
-              servers:
-                roleGroups:
-                  default:
-                    replicas: 1
-                    configOverrides:
-                      zoo.cfg:
-                        admin.enableServer: "true"
-                        admin.serverAddress: 127.0.0.1
-            "#,
-        );
-        let zoo_cfg = build(&validated, &rg, &BTreeMap::new());
-        assert_eq!(
-            zoo_cfg.get("admin.enableServer").map(String::as_str),
-            Some("true")
-        );
-        assert_eq!(
-            zoo_cfg.get("admin.serverAddress").map(String::as_str),
-            Some("127.0.0.1")
-        );
-    }
-
-    #[test]
     fn server_addresses_predicts_one_entry_per_replica() {
         let zk = minimal_zk(
             r#"

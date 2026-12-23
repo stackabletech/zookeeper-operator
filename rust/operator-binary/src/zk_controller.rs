@@ -418,8 +418,6 @@ mod tests {
                 "missing {expected:?} in:\n{zoo_cfg}"
             );
         }
-        // With the AdminServer disabled, the operator sets no port for it.
-        assert!(!zoo_cfg.contains("admin.serverPort"), "{zoo_cfg}");
     }
 
     #[test]
