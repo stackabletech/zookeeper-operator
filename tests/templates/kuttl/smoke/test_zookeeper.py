@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 import argparse
-import requests
 import socket
-import time
 import sys
+import time
+
+import requests
 
 sys.tracebacklimit = 0
 
@@ -29,7 +30,7 @@ def try_get(url):
         except requests.exceptions.RequestException as err:
             print_request_error_and_sleep("Error: ", err, i)
 
-    exit(-1)
+    sys.exit(-1)
 
 
 ADMIN_SERVER_PORT = 8080
@@ -62,7 +63,7 @@ def check_monitoring(hosts):
 
         if not response.ok:
             print("Error for [" + url + "]: could not access monitoring")
-            exit(-1)
+            sys.exit(-1)
 
         # test for the native metrics
         url = host + ":7000/metrics"
@@ -72,10 +73,10 @@ def check_monitoring(hosts):
             # arbitrary metric was chosen to test if metrics are present in the response
             if "quorum_size" not in response.text:
                 print("Error for [" + url + "]: missing metrics")
-                exit(-1)
+                sys.exit(-1)
         else:
             print("Error for [" + url + "]: could not access monitoring")
-            exit(-1)
+            sys.exit(-1)
 
 
 if __name__ == "__main__":
