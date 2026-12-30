@@ -14,6 +14,7 @@ All notable changes to this project will be documented in this file.
 - Bump `stackable-operator` to 0.124.0 ([#1121]).
 - All containers the operator creates now set `allowPrivilegeEscalation: false` and drop all
   capabilities, so product Pods meet the `restricted` Pod Security Standard ([#1121]).
+- Disabling the admin server. ([#1126])
 
 ### Fixed
 
@@ -36,6 +37,7 @@ All notable changes to this project will be documented in this file.
 [#1116]: https://github.com/stackabletech/zookeeper-operator/pull/1116
 [#1118]: https://github.com/stackabletech/zookeeper-operator/pull/1118
 [#1121]: https://github.com/stackabletech/zookeeper-operator/pull/1121
+[#1126]: https://github.com/stackabletech/zookeeper-operator/pull/1126
 
 ## [26.7.1] - 2026-12-16
 
