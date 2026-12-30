@@ -1,7 +1,8 @@
 # Walks the cluster through running -> stopped -> paused -> running and checks both the CR
 # conditions and what actually happened to the StatefulSet. Then deletes everything the operator
 # owns and checks that the operator puts it back, and re-creates the role Listener and checks that
-# the discovery ConfigMap is left alone meanwhile.
+# the discovery ConfigMap is left alone meanwhile. At the end, a reconciliation is made to fail and
+# to recover.
 #
 # The cluster is declared once and each transition is a `patch:` step, so what changes between
 # states is the only thing written down.
@@ -208,3 +209,48 @@ tasks:
       - manifests: listener-address-assert.yaml
       - manifests: discovery-unchanged-assert.yaml
         remains: 15s
+
+  # An AuthenticationClass which does not exist lets every reconciliation fail in the dereference
+  # step. The Pods keep running, because nothing is applied.
+  #
+  # The pause is only there to give the failed reconciliation a status change to assert on.
+  - id: fail-reconciliation
+    needs: [recreate-role-listener]
+    timeout: 5m
+    vars:
+      applied_generation:
+        apiVersion: zookeeper.stackable.tech/v1alpha1
+        kind: ZookeeperCluster
+        name: test-zk
+        field: status.observedGeneration
+    steps:
+      - patch:
+          apiVersion: zookeeper.stackable.tech/v1alpha1
+          kind: ZookeeperCluster
+          metadata:
+            name: test-zk
+          spec:
+            clusterConfig:
+              authentication:
+                - authenticationClass: missing-authentication-class
+            clusterOperation:
+              stopped: false
+              reconciliationPaused: true
+      - manifests: failed-assert.yaml
+
+  - id: fix-reconciliation
+    needs: [fail-reconciliation]
+    timeout: 10m
+    steps:
+      - patch:
+          apiVersion: zookeeper.stackable.tech/v1alpha1
+          kind: ZookeeperCluster
+          metadata:
+            name: test-zk
+          spec:
+            clusterConfig:
+              authentication: []
+            clusterOperation:
+              stopped: false
+              reconciliationPaused: false
+      - manifests: reconciled-assert.yaml
