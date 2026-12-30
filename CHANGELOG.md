@@ -14,7 +14,7 @@ All notable changes to this project will be documented in this file.
 - Bump `stackable-operator` to 0.124.0 ([#1121]).
 - All containers the operator creates now set `allowPrivilegeEscalation: false` and drop all
   capabilities, so product Pods meet the `restricted` Pod Security Standard ([#1121]).
-- BREAKING: Disabling the admin server (port 8080), set admin.enableServer via configOverrides to enable it again ([#1126]).
+- BREAKING: Disabling the admin server (port `8080`), set admin.enableServer via configOverrides to enable it again ([#1126]).
 
 ### Fixed
 
