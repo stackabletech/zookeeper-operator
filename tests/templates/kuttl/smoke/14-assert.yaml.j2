@@ -414,7 +414,7 @@ commands:
             keepalive: {}
 {% endif %}
       zoo.cfg: |
-        admin.serverPort=8080
+        admin.enableServer=false
         authProvider.x509=org.apache.zookeeper.server.auth.X509AuthenticationProvider
         autopurge.purgeInterval=6
         autopurge.snapRetainCount=3
@@ -792,7 +792,7 @@ commands:
             keepalive: {}
 {% endif %}
       zoo.cfg: |
-        admin.serverPort=8080
+        admin.enableServer=false
         authProvider.x509=org.apache.zookeeper.server.auth.X509AuthenticationProvider
         autopurge.purgeInterval=6
         autopurge.snapRetainCount=3
