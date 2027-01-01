@@ -1,5 +1,5 @@
 = Operations
-:description: Operating Apache ZooKeeper with the Stackable operator, covering graceful shutdown, Pod disruptions, Pod placement and cluster operations.
+:description: Operating Apache ZooKeeper with the Stackable operator, covering graceful shutdown, Pod disruptions, Pod placement, scaling and cluster operations.
 
 This section of the documentation is intended for the operations teams that maintain a Stackable Data Platform installation.
 

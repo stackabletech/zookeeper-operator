@@ -1,0 +1,133 @@
+# The operator refuses to grow an ensemble that consists of a single server, and a refusal costs
+# nothing: the Pod keeps running, its data is still there, and the operator works again as soon as
+# the request is withdrawn.
+#
+# The servers of an ensemble are a static list, and a server started with a list of one entry runs
+# standalone. More servers started with a longer list form a quorum among themselves on empty data
+# directories, and the existing server is replaced last and takes over their empty data.
+#
+# Two ways of growing the ensemble are tried, raising `replicas` and adding a role group, because
+# all role groups form one ensemble.
+dimensions:
+  # Newest version only: this exercises operator behaviour, which does not vary by ZooKeeper patch
+  # version.
+  - zookeeper_version: last
+
+tasks:
+
+  - id: install-zookeeper
+    timeout: 10m
+    steps:
+      - manifests: zookeeper.yaml
+
+  # Written while the cluster is one server, read back after every refusal. Only the data says the
+  # single server was left alone: the assertions on the StatefulSet and the Pod say so too, but a
+  # server that had been replaced and had come back empty would satisfy those.
+  - id: write-znode
+    needs: [install-zookeeper]
+    timeout: 5m
+    vars:
+      server: {apiVersion: v1, kind: ConfigMap, name: test-zk, field: data.ZOOKEEPER_HOSTS}
+    steps:
+      - run:
+          program: "{{ test_dir }}/znode.sh"
+          pod: test-zk-server-default-0
+          container: zookeeper
+          args: ["{{ vars.server }}", create, /scale-probe, written-on-one-server]
+
+  - id: refuse-more-replicas
+    needs: [write-znode]
+    timeout: 5m
+    vars:
+      pod_uid: {apiVersion: v1, kind: Pod, name: test-zk-server-default-0, field: metadata.uid}
+    steps:
+      - patch:
+          apiVersion: zookeeper.stackable.tech/v1alpha1
+          kind: ZookeeperCluster
+          metadata:
+            name: test-zk
+          spec:
+            servers:
+              roleGroups:
+                default:
+                  replicas: 3
+      # The operator tells the owner why it did not act. This comes first because it proves the
+      # operator has seen the request, which the next assertion needs: it is true before the patch
+      # as well, so on its own it would pass before the operator could have done anything.
+      - manifests: more-replicas-event-assert.yaml
+      - manifests: unchanged-assert.yaml
+        remains: 30s
+
+  - id: verify-znode-after-more-replicas
+    needs: [refuse-more-replicas]
+    timeout: 5m
+    vars:
+      server: {apiVersion: v1, kind: ConfigMap, name: test-zk, field: data.ZOOKEEPER_HOSTS}
+    steps:
+      # `run:`, not `check:`. The data either survived or it did not, and a `check:` would retry
+      # that verdict until the task deadline before reporting it.
+      - run:
+          program: "{{ test_dir }}/znode.sh"
+          pod: test-zk-server-default-0
+          container: zookeeper
+          args: ["{{ vars.server }}", get, /scale-probe, written-on-one-server]
+
+  # Withdraws the request above and makes a second one in the same patch: a role group of one
+  # server next to the one that exists is two servers in total.
+  - id: refuse-additional-role-group
+    needs: [verify-znode-after-more-replicas]
+    timeout: 5m
+    vars:
+      pod_uid: {apiVersion: v1, kind: Pod, name: test-zk-server-default-0, field: metadata.uid}
+    steps:
+      - patch:
+          apiVersion: zookeeper.stackable.tech/v1alpha1
+          kind: ZookeeperCluster
+          metadata:
+            name: test-zk
+          spec:
+            servers:
+              roleGroups:
+                default:
+                  replicas: 1
+                additional:
+                  replicas: 1
+                  config:
+                    myidOffset: 10
+      - manifests: additional-role-group-event-assert.yaml
+      - manifests: additional-role-group-assert.yaml
+        remains: 30s
+
+  # Removing the role group has to lift the refusal. A change to the Pod template shows that the
+  # operator reconciles the cluster again, since a refused reconciliation applies nothing at all,
+  # not even changes unrelated to the number of servers.
+  - id: unblock-after-withdrawal
+    needs: [refuse-additional-role-group]
+    timeout: 10m
+    steps:
+      - patch:
+          apiVersion: zookeeper.stackable.tech/v1alpha1
+          kind: ZookeeperCluster
+          metadata:
+            name: test-zk
+          spec:
+            servers:
+              config:
+                gracefulShutdownTimeout: 3m
+              roleGroups:
+                additional: null
+      - manifests: unblocked-assert.yaml
+
+  - id: verify-znode-after-unblock
+    needs: [unblock-after-withdrawal]
+    timeout: 5m
+    vars:
+      server: {apiVersion: v1, kind: ConfigMap, name: test-zk, field: data.ZOOKEEPER_HOSTS}
+    steps:
+      # The Pod was replaced for the new grace period, so this reads from a server that started
+      # from the volume alone.
+      - run:
+          program: "{{ test_dir }}/znode.sh"
+          pod: test-zk-server-default-0
+          container: zookeeper
+          args: ["{{ vars.server }}", get, /scale-probe, written-on-one-server]

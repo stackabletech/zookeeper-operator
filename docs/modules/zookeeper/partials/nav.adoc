@@ -19,6 +19,7 @@
 *** xref:zookeeper:usage_guide/operations/pod-placement.adoc[]
 *** xref:zookeeper:usage_guide/operations/pod-disruptions.adoc[]
 *** xref:zookeeper:usage_guide/operations/graceful-shutdown.adoc[]
+*** xref:zookeeper:usage_guide/operations/scaling.adoc[]
 * xref:zookeeper:reference/index.adoc[]
 ** xref:zookeeper:reference/crds.adoc[]
 *** {crd-ref}/zookeeper.stackable.tech/v1alpha1/zookeepercluster{crd-ref-release}[ZookeeperCluster {external-link-icon}^]

@@ -1,0 +1,12 @@
+# The operator tells the owner that it did not grow the ensemble, and why.
+apiVersion: v1
+kind: Event
+metadata:
+  labels:
+    jig.stackable.tech/assertion: any
+involvedObject:
+  kind: ZookeeperCluster
+  name: test-zk
+type: Warning
+reason: ValidateCluster
+message: {$jig/contains: "refusing to grow the ensemble from 1 server to 3 servers"}

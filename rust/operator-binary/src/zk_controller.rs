@@ -181,6 +181,11 @@ pub fn error_policy(
         // root object is invalid, will be requeued when modified anyway
         Error::InvalidZookeeperCluster { .. } => controller::Action::await_change(),
 
+        // only a change of the replicas can resolve this, and that triggers a new reconciliation
+        Error::ValidateCluster {
+            source: validate::Error::ScaleUpFromSingleServer { .. },
+        } => controller::Action::await_change(),
+
         _ => controller::Action::requeue(*Duration::from_secs(5)),
     }
 }
@@ -267,6 +272,25 @@ pub(crate) mod test_support {
                 authentication_classes: DereferencedAuthenticationClasses::new_for_tests(),
                 maybe_role_listener,
                 existing_discovery_config_map,
+                existing_server_count: None,
+            },
+            &operator_environment(),
+        )
+    }
+
+    /// Runs the real validate step against a minimal (auth-free) fixture whose role group
+    /// ConfigMaps already list `existing_server_count` servers.
+    pub fn try_validate_with_existing_server_count(
+        zk: &v1alpha1::ZookeeperCluster,
+        existing_server_count: Option<usize>,
+    ) -> Result<ValidatedCluster, super::validate::Error> {
+        validate(
+            zk,
+            &DereferencedObjects {
+                authentication_classes: DereferencedAuthenticationClasses::new_for_tests(),
+                maybe_role_listener: None,
+                existing_discovery_config_map: None,
+                existing_server_count,
             },
             &operator_environment(),
         )

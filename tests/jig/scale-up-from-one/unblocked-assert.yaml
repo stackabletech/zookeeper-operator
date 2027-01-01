@@ -1,0 +1,25 @@
+# The new grace period reached the Pod template, so the operator reconciled the cluster again, and
+# the one server is back to Ready after being replaced for it. Nothing was created for the role
+# group that was removed.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-zk-server-default
+  labels:
+    jig.stackable.tech/assertion: match
+spec:
+  replicas: 1
+  template:
+    spec:
+      terminationGracePeriodSeconds: 180
+status:
+  readyReplicas: 1
+  replicas: 1
+  updatedReplicas: 1
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: test-zk-server-additional
+  labels:
+    jig.stackable.tech/assertion: absent

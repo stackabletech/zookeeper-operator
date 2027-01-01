@@ -1,0 +1,9 @@
+# kuttl has no way to say that an assertion keeps holding, so this gives the operator time to
+# act on the request before 21-assert.yaml and 21-errors.yaml are checked. The event above shows
+# that it has seen the request, and the StatefulSet already asked for one replica before it.
+---
+apiVersion: kuttl.dev/v1beta1
+kind: TestStep
+commands:
+  - script: sleep 30
+    timeout: 60
