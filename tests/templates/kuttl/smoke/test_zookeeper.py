@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 import argparse
-import requests
-import time
+import socket
 import sys
+import time
+
+import requests
 
 sys.tracebacklimit = 0
 
@@ -28,34 +30,29 @@ def try_get(url):
         except requests.exceptions.RequestException as err:
             print_request_error_and_sleep("Error: ", err, i)
 
-    exit(-1)
+    sys.exit(-1)
 
 
-def check_ruok(hosts):
-    cmd_ruok = "ruok"
+ADMIN_SERVER_PORT = 8080
 
+
+def fqdn(host):
+    return host.replace("http://", "", 1)
+
+
+def check_admin_server_closed(hosts):
+    """Assert that nothing listens on the AdminServer port, which the operator disables.
+
+    Runs after a check that reached the servers, so a refused connection is their answer.
+    Any other error fails the test.
+    """
     for host in hosts:
-        url = host + ":8080/commands/" + cmd_ruok
-        response = try_get(url).json()
-
-        if (
-            "command" in response
-            and response["command"] == cmd_ruok
-            and "error" in response
-            and response["error"] is None
-        ):
+        try:
+            socket.create_connection((fqdn(host), ADMIN_SERVER_PORT), timeout=5).close()
+        except ConnectionRefusedError:
             continue
-        else:
-            print(
-                "Error["
-                + cmd_ruok
-                + "] for ["
-                + url
-                + "]: received "
-                + str(response)
-                + " - expected {'command': 'ruok', 'error': None} "
-            )
-            exit(-1)
+        print("Error for [" + fqdn(host) + "]: the AdminServer accepts connections")
+        sys.exit(-1)
 
 
 def check_monitoring(hosts):
@@ -66,7 +63,7 @@ def check_monitoring(hosts):
 
         if not response.ok:
             print("Error for [" + url + "]: could not access monitoring")
-            exit(-1)
+            sys.exit(-1)
 
         # test for the native metrics
         url = host + ":7000/metrics"
@@ -76,10 +73,10 @@ def check_monitoring(hosts):
             # arbitrary metric was chosen to test if metrics are present in the response
             if "quorum_size" not in response.text:
                 print("Error for [" + url + "]: missing metrics")
-                exit(-1)
+                sys.exit(-1)
         else:
             print("Error for [" + url + "]: could not access monitoring")
-            exit(-1)
+            sys.exit(-1)
 
 
 if __name__ == "__main__":
@@ -99,7 +96,7 @@ if __name__ == "__main__":
 
     hosts = [host_primary_0, host_primary_1, host_secondary]
 
-    check_ruok(hosts)
     check_monitoring(hosts)
+    check_admin_server_closed(hosts)
 
     print("Test successful!")
